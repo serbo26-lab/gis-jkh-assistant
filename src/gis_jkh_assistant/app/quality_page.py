@@ -1489,15 +1489,12 @@ class QualityAssessmentPage(QWidget):
         period = self.store.get_period(self._current_period_id)
         if period is None:
             return
-        labels = {
-            "LOCAL": "локально",
-            "DRAFT": "проект в ГИС ЖКХ",
-            "APPROVED": "размещено в ГИС ЖКХ",
-            "MODIFIED": "изменено локально",
-            "CANCELLED": "аннулировано в ГИС ЖКХ",
-        }
-        status = labels.get(str(period.gis_status or "LOCAL").upper(), str(period.gis_status or "локально"))
-        text = f"{_MONTHS[period.month - 1]} {period.year}: {status}"
+        total = self.table.rowCount()
+        included = sum(
+            1 for row in range(total)
+            if (item := self.table.item(row, 0)) and item.checkState() == Qt.CheckState.Checked
+        )
+        text = f"В оценку включено работ: {included} из {total}"
         if period.gis_last_error:
             text += f" • последняя ошибка: {period.gis_last_error}"
         self.month_status.setText(text)

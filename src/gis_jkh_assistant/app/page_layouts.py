@@ -585,9 +585,9 @@ def _quality_commands(page):
         ("cancel_button", "Аннулировать оценку месяца", page._cancel),
         ("include_all_button", "Включить все", lambda: page._set_all_included(True)),
         ("exclude_all_button", "Снять все", lambda: page._set_all_included(False)),
-        ("month_acts_button", "Акты месяца…", page._open_month_acts),
-        ("create_act_button", "Создать PDF акта месяца…", lambda: page._open_month_acts(start_generate=True)),
-        ("upload_acts_button", "Загрузить свои акты…", lambda: page._open_month_acts(start_upload=True)),
+        ("month_acts_button", "Акты…", page._open_month_acts),
+        ("create_act_button", "Подготовить PDF вручную…", lambda: page._open_month_acts(start_generate=True)),
+        ("upload_acts_button", "Добавить готовый акт…", lambda: page._open_month_acts(start_upload=True)),
     ):
         command(page, name, text, handler)
     for key, handler in (("form", page._form_scope_from_fixation), ("acts", page._auto_generate_scope_act),
@@ -637,12 +637,9 @@ def _quality_data(page, root):
     for hidden in (page.data_actions, page.acts_actions, page.selection_actions):
         hidden.setParent(page.command_host)
         hidden.hide()
-    page.month_acts_button.setText("Акты…")
     page.month_acts_button.setToolTip("Открыть акты этого месяца: добавить документ, создать PDF или выбрать работы для акта.")
     page.auto_act_month_button.setText("Сформировать акт месяца")
     page.auto_act_period_button.setText("Сформировать акты периода")
-    page.create_act_button.setText("Подготовить PDF вручную…")
-    page.upload_acts_button.setText("Добавить готовый акт…")
     build_commands(page, card, quality=True)
     page.acts_commands_group = CommandGroup("Работа с актами", inline=True)
     for button in (page.month_acts_button, page.upload_acts_button,
@@ -680,7 +677,7 @@ def _quality_data(page, root):
     page.acts_explanation = QLabel(
         "Акт выполненных работ. Для автоакта заполните фактические показатели. "
         "Состав работ можно выбрать в окне «Акты месяца». Поля перерасчёта оставьте пустыми.\n"
-        "Акт нарушения качества. Отметьте работу в столбце «В оценку». Нажмите «Загрузить свои акты», "
+        "Акт нарушения качества. Отметьте работу в столбце «В оценку». Нажмите «Добавить готовый акт», "
         "выберите тип «Акт нарушения качества» и привяжите документ к работе. "
         "Затем укажите плату за месяц и число дней нарушения.\n"
         "Проект можно сохранить без актов. Для размещения приложите акты к работам."
@@ -754,6 +751,7 @@ def _fixation_data(page, root):
             return
         count = page.unplanned_table.rowCount()
         page.unplanned_table.setVisible(count > 0)
+        page.unplanned_card.setMaximumHeight(16777215 if count else page.add_unplanned_button.sizeHint().height() + 18)
         page.unplanned_label.setText(f"Внеплановые работы: {count}")
         page.unplanned_label.setAccessibleDescription(f"{count} строк выбранного месяца. Внеплановые работы видны под основной таблицей.")
     update_count()

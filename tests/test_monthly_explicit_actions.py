@@ -176,7 +176,7 @@ def test_period_save_available_while_displayed_month_is_empty(pages):
 def test_quality_act_choices_explain_violation_and_upload(pages, monkeypatch):
     page = pages.quality
     explanation = page.acts_explanation.text()
-    assert "Загрузить свои акты" in explanation
+    assert page.upload_acts_button.text().rstrip("…") in explanation
     assert "Акт нарушения качества" in explanation
     assert "укажите плату за месяц и число дней нарушения" in explanation
     assert "Поля перерасчёта оставьте пустыми" in explanation

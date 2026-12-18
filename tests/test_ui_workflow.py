@@ -923,6 +923,9 @@ def test_month_badge_keeps_a_sync_error_visible_even_with_remote_status(desktop,
         )
     page._month_changed()
     assert "ошибка" in page.month_buttons[1].text().lower()
+    assert "ошибка" in page.current_commands_label.text()
+    assert page.current_commands_label.property("dataTone") == "danger"
+    assert "Сессия завершена" in page.current_commands_label.toolTip()
 
 
 @pytest.mark.parametrize("page_index", [3, 4])

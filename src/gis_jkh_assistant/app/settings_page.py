@@ -109,8 +109,8 @@ class SettingsPage(QWidget):
         self.next_step_panel_checkbox.toggled.connect(self._next_step_panel_toggled)
         guidance.body.addWidget(self.next_step_panel_checkbox)
         guidance_hint = QLabel(
-            "Подсказывает следующий шаг во всех рабочих разделах. "
-            "При выключении панель и её подсказки скрываются; рабочие команды остаются доступны."
+            "Показывает следующий шаг под заголовком раздела. "
+            "Если скрыть панель, все команды останутся доступны."
         )
         guidance_hint.setObjectName("Muted")
         guidance_hint.setWordWrap(True)
@@ -127,13 +127,10 @@ class SettingsPage(QWidget):
         status_row.addWidget(self.connection_icon)
         status_row.addWidget(self.connection_status, 1)
         connection.body.addLayout(status_row)
-        explanation = QLabel(
-            "Проверьте личный кабинет ГИС ЖКХ в браузере и включите помощник. "
-            "Локальная работа доступна без подключения."
-        )
-        explanation.setObjectName("Muted")
-        explanation.setWordWrap(True)
-        connection.body.addWidget(explanation)
+        self.connection_hint = QLabel("Без подключения можно работать с локальными данными.")
+        self.connection_hint.setObjectName("Muted")
+        self.connection_hint.setWordWrap(True)
+        connection.body.addWidget(self.connection_hint)
         self.recovery_steps = QLabel(_CONNECTION_RECOVERY_STEPS)
         self.recovery_steps.setObjectName("Muted")
         self.recovery_steps.setWordWrap(True)
@@ -273,8 +270,8 @@ class SettingsPage(QWidget):
             self.recovery_steps.setText(_CONNECTION_RECOVERY_STEPS)
         # The troubleshooting entry is distinct from the setup wizard, and
         # does not assert that installing the extension fixes a lost session.
-        self.recover_connection_button.setVisible(
-            not (helper_connected and gis_page_ready) or session_problem
-        )
-        if helper_connected and gis_page_ready and not session_problem:
+        connected = helper_connected and gis_page_ready and not session_problem
+        self.connection_hint.setVisible(not connected and not session_problem)
+        self.recover_connection_button.setVisible(not connected)
+        if connected:
             self.recover_connection_button.setChecked(False)

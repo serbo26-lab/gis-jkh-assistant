@@ -113,9 +113,17 @@ def refresh_commands(page, active):
     from .page_layouts import MONTHS
     year = page.year_combo.currentData()
     month = page._current_month
-    page.current_commands_label.setText(
-        f"Открыт месяц — {MONTHS[month - 1]} {year}" if month and year else "Месяц не выбран"
-    )
+    from .workflow_widgets import status_tone
+    button = page.month_buttons.get(month) if year and month in active else None
+    label = page.current_commands_label
+    if button is None:
+        label.setText("Месяц не выбран")
+        status_tone(label, "muted")
+    else:
+        state = button.property("monthState")
+        label.setText(f"{MONTHS[month - 1]} {year} · {state}")
+        status_tone(label, button.property("tone"))
+    label.setToolTip(button.toolTip() if button else "")
     selected = period_months(page, active)
     page.period_commands_label.setText(f"{len(selected)} мес." if selected else "Нет доступных месяцев")
     page.period_commands_label.setToolTip(

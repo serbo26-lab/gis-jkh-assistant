@@ -966,15 +966,6 @@ class FixationPage(QWidget):
             text += f" • внеплановых: {len(unplanned)}"
         if photo_count:
             text += f" • фото: {photo_count}"
-        status = str(period.gis_status or "").upper()
-        if status == "SAVED":
-            text += " • размещено в ГИС ЖКХ"
-        elif status == "MODIFIED":
-            text += " • изменено после размещения"
-        elif status == "ERROR":
-            text += " • ошибка размещения"
-        elif filled:
-            text += " • готово локально"
         if period.gis_last_error:
             text += f" • {period.gis_last_error}"
         self.month_status.setText(text)

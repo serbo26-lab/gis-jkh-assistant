@@ -20,6 +20,26 @@ def repolish(widget: QWidget) -> None:
     widget.update()
 
 
+def recommend_command(page, button=None):
+    """Emphasize the existing command without changing its size or focus."""
+    if button is not None and not button.isEnabled():
+        button = None
+    previous = getattr(page, "_recommended_command", None)
+    if previous is button:
+        return
+    page._recommended_command = button
+    for control in (previous, button):
+        if control is not None:
+            control.setProperty("recommended", control is button)
+            repolish(control)
+
+
+def status_tone(label, tone):
+    if label.property("dataTone") != tone:
+        label.setProperty("dataTone", tone)
+        repolish(label)
+
+
 class ContentHeightGuard(QObject):
     """Reserve wrapped content height before a splitter compresses the panel.
 
@@ -135,7 +155,7 @@ class CommandGroup(QFrame):
         self.setObjectName("CommandGroup")
         self.setAccessibleName(title)
         self.body = ReservedVBoxLayout(self)
-        self.body.setContentsMargins(8, 4, 8, 6)
+        self.body.setContentsMargins(8, 3 if inline else 4, 8, 3 if inline else 6)
         self.body.setSpacing(3)
         self.caption = QLabel(title)
         self.caption.setObjectName("SectionTitle")

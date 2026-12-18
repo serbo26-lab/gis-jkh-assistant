@@ -366,6 +366,8 @@ def build_work_lists(page):
     page.registry_combo.currentIndexChanged.connect(
         lambda index: page.work_lists.setCurrentRow(index)
     )
+    from .registry_workflow import refresh_row_selection
+    page.items_table.itemSelectionChanged.connect(lambda: refresh_row_selection(page))
     page.items_table.itemChanged.connect(page._item_changed)
     page.creation_toggle.toggled.connect(lambda: refresh_work_lists(page))
     page._view_mode = "normal"

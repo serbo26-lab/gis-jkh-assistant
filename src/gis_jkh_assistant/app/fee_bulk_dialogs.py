@@ -172,7 +172,7 @@ class FeeQueueDialog(QDialog):
         available = _available_count(self.table)
         self.counter.setText(f"Выбрано: {count}; доступно: {available}; всего записей: {len(self.jobs)}")
         if self.select_button is not None:
-            self.select_button.setEnabled(available > 0)
+            self.select_button.setEnabled(count < available)
             self.clear_button.setEnabled(count > 0)
         button = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         if button:
@@ -464,7 +464,7 @@ class FeeAmendmentDialog(QDialog):
         count = len(selected_rows(self.preview))
         available = _available_count(self.preview)
         self.counter.setText(f"Выбрано изменений: {count}; доступно: {available}. Изменения сохраняются локально.")
-        self.select_button.setEnabled(available > 0)
+        self.select_button.setEnabled(count < available)
         self.clear_button.setEnabled(count > 0)
         self.selection_hint.setText("Нет доступных изменений.\n" + _blocked_reasons(self.preview)
                                     if self.preview.rowCount() and not available else "")

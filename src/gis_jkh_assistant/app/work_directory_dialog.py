@@ -81,7 +81,8 @@ class WorkDirectorySelectionDialog(QDialog):
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Добавить выбранные")
+        self.add_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.add_button.setText("Добавить выбранные")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
         root.addWidget(buttons)
 
@@ -151,6 +152,7 @@ class WorkDirectorySelectionDialog(QDialog):
                 if self.table.item(row, column) is not None
             ).casefold()
             self.table.setRowHidden(row, bool(query and query not in haystack))
+        self._update_counter()
 
     def _select_visible(self) -> None:
         self.table.blockSignals(True)
@@ -173,7 +175,22 @@ class WorkDirectorySelectionDialog(QDialog):
         self._update_counter()
 
     def _update_counter(self, *_args) -> None:
-        self.counter_label.setText(f"Выбрано: {len(self.selected_options())}")
+        checked = hidden = 0
+        available = False
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if not item.flags() & Qt.ItemFlag.ItemIsEnabled:
+                continue
+            if item.checkState() == Qt.CheckState.Checked:
+                checked += 1
+                hidden += int(self.table.isRowHidden(row))
+            elif not self.table.isRowHidden(row):
+                available = True
+        self.counter_label.setText(f"Выбрано: {checked}" + (f" • вне фильтра: {hidden}" if hidden else ""))
+        self.add_button.setEnabled(checked > 0)
+        self.add_button.setToolTip("Добавить все отмеченные работы." if checked else "Отметьте работы для добавления.")
+        self.clear_button.setEnabled(checked > 0)
+        self.select_visible_button.setEnabled(available)
 
     def selected_options(self) -> list[dict]:
         result: list[dict] = []

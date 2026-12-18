@@ -19,7 +19,7 @@ from gis_jkh_assistant.work_planning import (
 from .monthly_commands import has_recalculation, source_months
 from .page_layouts import MONTHS, month_button_text
 from .workflow_state import MonthState, fixation_step, quality_step
-from .workflow_widgets import repolish
+from .workflow_widgets import recommend_command, repolish, status_tone
 
 
 def connection_reason(page, supports) -> str:
@@ -78,6 +78,9 @@ def _local_commands(page, quality, local, sources, clearable, auto_acts, selecte
     bulk.setToolTip(f"Месяцы без {source} будут пропущены. Перед заменой появится подтверждение.")
     clear.setEnabled(local and month in clearable)
     clear_bulk.setEnabled(local and bool(clearable.intersection(selected)))
+    value = "перерасчёта" if quality else "фактических показателей"
+    clear.setToolTip("" if month in clearable else f"В этом месяце нет {value} для очистки.")
+    clear_bulk.setToolTip("" if clearable.intersection(selected) else f"В выбранном периоде нет {value} для очистки.")
     if quality:
         page.auto_act_month_button.setEnabled(local and month in auto_acts)
         page.auto_act_period_button.setEnabled(local and bool(auto_acts.intersection(selected)))
@@ -188,10 +191,10 @@ def refresh_monthly(page, kind: str):
             unloaded.add(month)
         if month not in active:
             suffix, tone = "вне периода", "muted"
-        elif probe == "missing":
-            suffix, tone = "не найдено", "warning"
         elif error or status == "ERROR":
             suffix, tone = "ошибка", "danger"
+        elif probe == "missing":
+            suffix, tone = ("локально" if has_data else "нет в ГИС"), "warning"
         elif status in {"SAVED", "APPROVED"}:
             suffix, tone = "размещено", "success"
         elif status == "DRAFT":
@@ -199,11 +202,14 @@ def refresh_monthly(page, kind: str):
         elif status in {"MODIFIED", "CANCELLED"}:
             suffix, tone = ("изменено" if status == "MODIFIED" else "аннулировано"), "warning"
         else:
-            suffix, tone = ("локально" if has_data else "нет в ГИС" if probe == "missing" else "пусто" if known else "не загружено"), ("accent" if has_data else "muted")
+            suffix, tone = ("локально" if has_data else "пусто" if known else "не загружено"), ("accent" if has_data else "muted")
         button.setProperty("monthState", suffix)
         button.setText(month_button_text(month, suffix, getattr(page, "_dense_monthly", False)))
         button.setAccessibleName(f"{MONTHS[month - 1]} {year}: {suffix}")
-        button.setToolTip(error or (f"{MONTHS[month - 1]} {year}: {suffix}" if year else suffix))
+        description = f"{MONTHS[month - 1]} {year}: {suffix}" if year else suffix
+        if month in active and probe == "missing" and has_data:
+            description += ". При последней проверке в ГИС сведений не было."
+        button.setToolTip(error or description)
         if button.property("tone") != tone:
             button.setProperty("tone", tone)
             repolish(button)
@@ -360,6 +366,9 @@ def refresh_monthly(page, kind: str):
                    else ("publish_month_button", "publish_period_button"),
         "fill": ("fill_month_button", "fill_period_button"),
     }
+    target = load if key == "load" else None
+    if key in {"acts", "review_acts"} and quality:
+        target = page.month_acts_button
     if key in recommended_commands:
         month_command, period_command = recommended_commands[key]
         target = getattr(page, period_command if page._scope_is_period() else month_command)
@@ -376,6 +385,7 @@ def refresh_monthly(page, kind: str):
         if scope_label:
             title = f"{scope_label} · {title}"
     page.workflow.show_step(stage, title, detail, key, action, reason=reason, done=set(done))
+    recommend_command(page, target if not reason and not page._scope_is_period() else None)
     refresh_commands(page, active)
     if quality and hasattr(page, "current_commands_label"):
         page.scope_hint.hide()
@@ -462,6 +472,8 @@ def refresh_planning(page):
         page.list_selector.queue_sync()
     reason = ""
     if not plan or not work_list:
+        recommend_command(page)
+        status_tone(page.plan_status, "muted")
         page.distribute_button.setEnabled(False)
         page.clear_button.setEnabled(False)
         page.publish_button.setEnabled(False)
@@ -521,10 +533,14 @@ def refresh_planning(page):
     if locked:
         blocking = "Дождитесь завершения текущей операции."
     page.workflow.show_step(stage, title, detail, key, action, reason=blocking, done=done)
+    target = {"load": page.load_gis_button, "fill": page.distribute_button, "publish": page.publish_button}.get(key)
+    recommend_command(page, None if blocking else target)
     if not locked:
         status = "размещён" if placed else ("изменён локально" if plan.gis_work_plan_guid else "локальный")
         probe = page.repository.get_setting(f"ui.remote_probe.plan.{plan.id}")
         if not filled:
             status = "в ГИС не найден" if probe == "missing" else "не загружен" if not plan.gis_last_sync_at else "загружен, без значений"
+        tone = "success" if placed and filled else "warning" if plan.gis_work_plan_guid else "muted"
+        status_tone(page.plan_status, "danger" if plan.gis_last_error else tone)
         page.plan_status.setText(f"План {year} • {status}" + (f" • ошибка: {plan.gis_last_error}" if plan.gis_last_error else ""))
         page.plan_status.setToolTip(f"GUID: {plan.gis_work_plan_guid or '—'}\nПоследний обмен: {plan.gis_last_sync_at or '—'}")

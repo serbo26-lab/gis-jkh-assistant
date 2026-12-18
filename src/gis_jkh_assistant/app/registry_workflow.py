@@ -162,6 +162,14 @@ def _connection_reason(page) -> str:
     return ""
 
 
+def refresh_row_selection(page):
+    selected = bool(page.items_table.selectionModel().hasSelection())
+    page.remove_works_button.setEnabled(selected and page.clear_works_button.isEnabled())
+    page.remove_works_button.setToolTip(
+        "Удалить выбранные работы из перечня." if selected else "Выделите одну или несколько строк в таблице."
+    )
+
+
 def refresh_work_lists(page) -> None:
     if not hasattr(page, "workflow"):
         return
@@ -195,7 +203,9 @@ def refresh_work_lists(page) -> None:
     page.create_from_current_button.setEnabled(bool(work_list) and not busy)
     page.delete_button.setEnabled(bool(work_list) and not busy)
     page.export_button.setEnabled(bool(work_list) and not busy)
-    page.save_as_template_button.setEnabled(bool(work_list) and not busy)
+    has_rows = bool(work_list and page.items_table.rowCount())
+    page.save_as_template_button.setEnabled(has_rows and not busy)
+    page.save_as_template_button.setToolTip("Сохранить состав как шаблон." if has_rows else "Сначала добавьте работы в перечень.")
     for widget in (
         page.start_month,
         page.start_year,
@@ -203,12 +213,12 @@ def refresh_work_lists(page) -> None:
         page.end_year,
         page.items_table,
         page.add_works_button,
-        page.remove_works_button,
-        page.clear_works_button,
         page.replace_from_template_button,
-        page.lazy_fill_button,
     ):
         widget.setEnabled(editable and not busy)
+    for button in (page.clear_works_button, page.lazy_fill_button):
+        button.setEnabled(editable and not busy and has_rows)
+    refresh_row_selection(page)
     if pending and editable:
         # Retained input can still be corrected; replacing its owner is blocked.
         for widget in (page.items_table, page.start_month, page.start_year, page.end_month, page.end_year):
@@ -224,8 +234,12 @@ def refresh_work_lists(page) -> None:
         remote_reason or "Отменить размещение выбранного перечня в ГИС ЖКХ. "
         "Перед отменой потребуется подтверждение."
     )
-    page.project_save_button.setEnabled(bool(work_list) and editable and not remote_reason)
-    page.project_save_button.setToolTip(remote_reason or "Сохранить текущий состав как проект в ГИС; размещение выполняется отдельно")
+    page.project_save_button.setEnabled(has_rows and editable and not remote_reason)
+    page.project_save_button.setToolTip(remote_reason or (
+        "Сначала добавьте работы в перечень." if not has_rows else
+        "Этот перечень доступен только для просмотра." if not editable else
+        "Сохранить текущий состав как проект в ГИС без размещения."
+    ))
     page.directory_button.setEnabled(bool(page.organization_combo.currentData()) and not busy and not connection)
     stamp = page.repository.get_setting(f"ui.directory.updated.{page.organization_combo.currentData()}")
     page.directory_button.setToolTip(f"Обновлён: {stamp}" if stamp else "Получить справочник работ выбранной УО")
@@ -240,8 +254,9 @@ def refresh_work_lists(page) -> None:
         "Локальные изменения сохраняются автоматически. Заполните цену, объём и количество "
         "либо количество и стоимость."
         if editable
-        else "Состав доступен для просмотра. Чтобы изменить размещённый перечень, сначала "
-        "нажмите «Отменить размещённый перечень»; связанные данные будут удалены."
+        else "Перечень размещён. Отмена размещения удалит связанные данные."
+        if status == "APPROVED"
+        else "Перечень доступен для просмотра. Нажмите «Проверить статус», чтобы уточнить состояние в ГИС."
         if work_list
         else "Выберите существующий перечень или создайте новый."
     )
@@ -376,15 +391,26 @@ def refresh_houses(page) -> None:
     page.organization_context_label.setText(page.organization_combo.currentText() or "Не выбрана — откройте раздел «УО»")
     page.add_house_button.setEnabled(bool(organization_id) and not busy)
     page.gis_actions_button.setEnabled(ready)
-    for button, action in (
-        (page.sync_houses_button, page.sync_houses_action),
-        (page.sync_all_management_button, page.sync_management_action),
-        (page.sync_all_work_lists_button, page.sync_work_lists_action),
+    houses = page.repository.list_houses(organization_id) if organization_id else []
+    has_linked = any(item.house_object_guid for item in houses)
+    unavailable = ("Дождитесь завершения операции." if busy else
+                   "Сначала выберите организацию в разделе «УО»." if not organization_id else connection)
+    for button, action, prerequisite in (
+        (page.sync_houses_button, page.sync_houses_action, ""),
+        (page.sync_all_management_button, page.sync_management_action, "" if houses else "Сначала добавьте дома."),
+        (page.sync_all_work_lists_button, page.sync_work_lists_action,
+         "" if has_linked else "Нажмите «Загрузить дома», чтобы получить идентификаторы ГИС."),
     ):
-        button.setEnabled(ready)
-        button.setToolTip(connection or "Для всех домов выбранной управляющей организации.")
-        action.setEnabled(ready)
+        reason = unavailable or prerequisite
+        button.setEnabled(not reason)
+        button.setToolTip(reason or "Для всех домов выбранной управляющей организации.")
+        action.setEnabled(not reason)
     page.sync_management_button.setEnabled(bool(house and house.house_object_guid) and ready)
+    page.sync_management_button.setToolTip(unavailable or (
+        "Обновить сроки и реквизиты договора выбранного дома." if house and house.house_object_guid
+        else "Нажмите «Загрузить дома», чтобы связать дом с ГИС."
+    ))
+    page.import_button.setEnabled(bool(organization_id) and not busy)
     from .portfolio_import import eligible_lists
     has_lists = bool(organization_id and eligible_lists(page.repository, organization_id))
     for kind, button in page.portfolio_import_buttons.items():
@@ -392,7 +418,7 @@ def refresh_houses(page) -> None:
             from gis_jkh_assistant.management_fees import helper_supports_fees
             status = page.integration_gateway.status() if page.integration_gateway else None
             supported = bool(status and helper_supports_fees(status.helper_version))
-            has_houses = bool(organization_id and page.repository.list_houses(organization_id))
+            has_houses = any(item.fias_house_guid for item in houses)
             button.setEnabled(ready and supported and has_houses)
             button.setToolTip("Дождитесь завершения операции." if busy else connection
                               or ("Обновите помощник до 0.1.34 или новее." if not supported else "")
@@ -406,8 +432,9 @@ def refresh_houses(page) -> None:
             "Все периоды размещённых перечней выбранной УО. Существующие локальные данные пропускаются без перезаписи. "
             + ("Рекомендуемый порядок: планирование → фиксация → оценка; каждый импорт доступен отдельно." if kind != "plan" else "")
         ))
-    for button in (page.export_house_data_button, page.import_house_data_button):
-        button.setEnabled(bool(organization_id) and not busy)
+    page.export_house_data_button.setEnabled(bool(houses) and not busy)
+    page.export_house_data_button.setToolTip("Выгрузить данные домов выбранной УО." if houses else "Сначала добавьте дома.")
+    page.import_house_data_button.setEnabled(bool(organization_id) and not busy)
     page.delete_house_button.setEnabled(bool(house) and not busy)
     if not organization_id:
         page.workflow.show_step(
