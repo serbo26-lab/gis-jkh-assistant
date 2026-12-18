@@ -8,6 +8,7 @@ from .queue_controls import preview as queue_preview
 import sqlite3
 
 from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
@@ -32,7 +33,8 @@ from gis_jkh_assistant.quality_assessment import (
     helper_supports_quality_assessment,
     quality_reduction,
 )
-from .monthly_commands import operation_months
+from .monthly_commands import has_recalculation, operation_months, source_months
+from .styles import color
 from .icons import set_button_icon
 from gis_jkh_assistant.work_planning import active_months_for_work_list
 
@@ -162,7 +164,6 @@ class QualityAssessmentPage(QWidget):
             self.table.setRowCount(0)
             self.month_status.setText("Период: —")
             self._refresh_act_summary()
-            self._set_enabled(False)
             self._refresh_year_status()
             return
         self._month_changed()
@@ -192,14 +193,13 @@ class QualityAssessmentPage(QWidget):
             self._current_period_id = None
             self.table.setRowCount(0)
             self.month_status.setText(str(exc))
-            self._set_enabled(False)
+            self._refresh_gis_buttons()
             return
         self._current_period_id = period.id
         self._load_table()
         self._refresh_act_summary()
         self._refresh_period_status()
         self._refresh_year_status()
-        self._set_enabled(True)
 
     def _load_table(self) -> None:
         if not self._current_period_id:
@@ -212,7 +212,8 @@ class QualityAssessmentPage(QWidget):
         try:
             for row, item in enumerate(items):
                 include = QTableWidgetItem("")
-                include.setFlags(include.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                include.setFlags((include.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                                 & ~Qt.ItemFlag.ItemIsEditable)
                 include.setCheckState(
                     Qt.CheckState.Checked if item.included else Qt.CheckState.Unchecked
                 )
@@ -228,6 +229,18 @@ class QualityAssessmentPage(QWidget):
                 days = QTableWidgetItem(
                     "" if item.days_count is None else str(item.days_count)
                 )
+                acts = self.store.list_acts(item.id)
+                violation = any(act.act_type == "QUALITY_VIOLATION_ACT" for act in acts)
+                for field in (cost, days):
+                    if item.included and (violation or has_recalculation([item])):
+                        field.setToolTip("Заполните только при нарушении качества.")
+                    else:
+                        field.setFlags(field.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                        field.setBackground(QBrush(QColor(color("readonly"))))
+                        field.setToolTip(
+                            "Сначала отметьте работу в столбце «В оценку»." if not item.included else
+                            "Для перерасчёта добавьте к работе акт нарушения качества."
+                        )
                 self.table.setItem(row, 2, cost)
                 self.table.setItem(row, 3, days)
 
@@ -245,7 +258,6 @@ class QualityAssessmentPage(QWidget):
                 reduction.setFlags(reduction.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(row, 5, reduction)
 
-                acts = self.store.list_acts(item.id)
                 button = QPushButton(f"Акты: {len(acts)}")
                 set_button_icon(button, "act", size=16)
                 button.clicked.connect(
@@ -291,6 +303,9 @@ class QualityAssessmentPage(QWidget):
         item = self.store.get_item(str(item_id))
         if item is None:
             return
+        if cell.column() != 0 and not cell.flags() & Qt.ItemFlag.ItemIsEditable:
+            self._load_table()
+            return
         included = id_cell.checkState() == Qt.CheckState.Checked
         cost_text = self.table.item(cell.row(), 2).text().strip()
         days_text = self.table.item(cell.row(), 3).text().strip()
@@ -313,9 +328,9 @@ class QualityAssessmentPage(QWidget):
             self.store.update_item(
                 str(item_id),
                 included=included,
-                cost=cost_text or None,
-                days_count=days_count,
-                cost_reduction=reduction,
+                cost=item.cost if cell.column() == 0 else cost_text or None,
+                days_count=item.days_count if cell.column() == 0 else days_count,
+                cost_reduction=item.cost_reduction if cell.column() == 0 else reduction,
             )
         except (sqlite3.DatabaseError, ValueError) as exc:
             QMessageBox.warning(self, "Проверьте данные", error_text(exc, context=context_text(self), effect="Изменение не сохранено. Таблица покажет прежние значения из базы.", recovery="Проверьте сообщение об ошибке, затем исправьте значение и повторите ввод."))
@@ -339,7 +354,7 @@ class QualityAssessmentPage(QWidget):
         return self.scope_switcher.scope() == "period"
 
     def _scope_changed(self, _scope: str) -> None:
-        self._set_enabled(bool(self._current_period_id))
+        self._refresh_gis_buttons()
 
     def _form_scope_from_fixation(self) -> None:
         if self._scope_is_period():
@@ -397,36 +412,30 @@ class QualityAssessmentPage(QWidget):
         if not self._current_work_list_id or self.year_combo.currentData() is None:
             return
         year = int(self.year_combo.currentData())
-        months = self._active_months()
+        periods = {p.month: p for p in self.store.list_periods(self._current_work_list_id, year=year)}
+        months = [m for m in self._active_months()
+                  if m in periods and has_recalculation(self.store.list_items(periods[m].id))]
+        if not months:
+            return
         answer = QMessageBox.question(
             self,
-            "Очистить данные доступных месяцев года?",
-            f"Поля перерасчёта будут очищены во всех доступных месяцах "
-            f"выбранного периода ({len(months)}). Акты и выбор работ сохранятся. "
+            "Очистить перерасчёт за выбранный период?",
+            f"Месяцев с перерасчётом — {len(months)}. Поля перерасчёта будут очищены. "
+            "Акты и выбор работ сохранятся. "
             "Продолжить?",
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        periods = {
-            period.month: period
-            for period in self.store.list_periods(
-                self._current_work_list_id,
-                year=year,
-            )
-        }
         rows = 0
         processed = 0
         for month in months:
-            period = periods.get(month)
-            if period is None:
-                continue
-            rows += self.store.clear_quality_values(period.id)
+            rows += self.store.clear_quality_values(periods[month].id)
             processed += 1
         self._month_changed()
         self._refresh_year_status()
         QMessageBox.information(
             self,
-            "Данные года очищены",
+            "Перерасчёт за выбранный период очищен",
             f"Обработано месяцев: {processed}.\nОчищено строк: {rows}. "
             "Акты и включение работ не изменены.",
         )
@@ -446,7 +455,7 @@ class QualityAssessmentPage(QWidget):
         return fill_quality_period_from_fixation(self.store, period_id)
 
     def _form_month_from_fixation(self) -> None:
-        if not self._current_period_id:
+        if not self._current_period_id or self._current_month not in source_months(self, quality=True):
             return
         answer = QMessageBox.question(
             self,
@@ -476,13 +485,14 @@ class QualityAssessmentPage(QWidget):
     def _form_year_from_fixation(self) -> None:
         if not self._current_work_list_id or self.year_combo.currentData() is None:
             return
-        months = self._active_months()
+        sources = source_months(self, quality=True)
+        months = [month for month in self._active_months() if month in sources]
         if not months:
             return
         answer = QMessageBox.question(
             self,
-            "Сформировать оценку за доступные месяцы года?",
-            f"Будут последовательно сформированы месяцы: {len(months)}. "
+            "Сформировать оценки за выбранный период?",
+            f"Месяцев с фактическими показателями — {len(months)}. Месяцы без факта будут пропущены. "
             "Для каждого месяца используются фактические показатели из фиксации. "
             "Операция повторно формирует также ранее заполненные и размещённые месяцы. "
             "Строки с пользовательскими или импортированными актами "
@@ -508,7 +518,7 @@ class QualityAssessmentPage(QWidget):
         self._refresh_year_status()
         QMessageBox.information(
             self,
-            "Оценка за год сформирована",
+            "Оценки за выбранный период сформированы",
             f"Обработано месяцев: {len(months)}.\n"
             f"Включено строк: {included}.\n"
             f"Исключено без факта: {excluded}.\n"
@@ -1500,24 +1510,6 @@ class QualityAssessmentPage(QWidget):
 
     def _refresh_gis_buttons(self) -> None:
         refresh_monthly(self, "quality")
-
-    def _set_enabled(self, enabled: bool) -> None:
-        self.table.setEnabled(enabled)
-        self.include_all_button.setEnabled(enabled)
-        self.exclude_all_button.setEnabled(enabled)
-        self.month_acts_button.setEnabled(enabled)
-
-        period_scope = self._scope_is_period()
-        local_month_enabled = enabled and not self._queue_running
-        local_period_enabled = (
-            bool(self._current_work_list_id) and not self._queue_running
-        )
-        local_enabled = local_period_enabled if period_scope else local_month_enabled
-        self.clear_values_button.setEnabled(local_enabled)
-        self.form_month_button.setEnabled(local_enabled)
-        self.auto_act_month_button.setEnabled(local_enabled)
-
-        self._refresh_gis_buttons()
 
     def _relayout_month_buttons(self, columns: int | None = None) -> None:
         if columns is not None:

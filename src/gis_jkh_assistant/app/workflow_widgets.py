@@ -130,7 +130,7 @@ class WorkspaceSplitter(QSplitter):
 class CommandGroup(QFrame):
     """A compact framed operation scope; commands wrap, captions stay readable."""
 
-    def __init__(self, title, parent=None):
+    def __init__(self, title, parent=None, *, inline=False):
         super().__init__(parent)
         self.setObjectName("CommandGroup")
         self.setAccessibleName(title)
@@ -139,8 +139,11 @@ class CommandGroup(QFrame):
         self.body.setSpacing(3)
         self.caption = QLabel(title)
         self.caption.setObjectName("SectionTitle")
-        self.body.addWidget(self.caption)
         self.actions = ActionFlowLayout()
+        if inline:
+            self.actions.addWidget(self.caption)
+        else:
+            self.body.addWidget(self.caption)
         self.body.addLayout(self.actions)
         self.height_guard = ContentHeightGuard(self)
 
@@ -588,7 +591,7 @@ class WorkflowPanel(QFrame):
         self.title.setText(title)
         self.detail.setText(detail)
         self.primary.setText(text)
-        self.primary.setVisible(key not in getattr(self, "direct_keys", set()))
+        self.primary.setVisible(bool(text) and key not in getattr(self, "direct_keys", set()))
         command = self.commands.get(key)
         for alternate in self.commands.values():
             if isinstance(alternate, QPushButton) and alternate.property("workflowAlternate") and not hasattr(self, "direct_keys"):

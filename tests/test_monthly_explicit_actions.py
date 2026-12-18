@@ -202,3 +202,108 @@ def test_danger_actions_are_direct_and_keep_confirmation(pages, monkeypatch):
         button = getattr(pages.quality, name)
         assert button.objectName() == "DangerButton"
         assert button.menu() is None
+
+
+def test_recalculation_requires_inclusion_and_a_violation_or_existing_values(pages):
+    page = pages.quality
+    editable = Qt.ItemFlag.ItemIsEditable
+    assert not page.table.item(0, 0).flags() & editable
+    assert not page.clear_values_button.isEnabled()
+    assert not page.auto_act_month_button.isEnabled()
+    page.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
+    assert page.auto_act_month_button.isEnabled()
+    assert page.save_button.isEnabled()
+    assert not page.publish_button.isEnabled()
+    assert not any(page.table.item(0, c).flags() & editable for c in (2, 3))
+    item = page.store.list_items(page._current_period_id)[0]
+    act = page.store.add_act(
+        item_id=item.id, act_type="QUALITY_VIOLATION_ACT", number="1", reg_date="31.01.2026",
+        period_from="01.01.2026", period_to="31.01.2026", file_name="test.pdf",
+        description=None, content_type="application/pdf", content=b"test",
+    )
+    page._month_changed()
+    assert not page.auto_act_month_button.isEnabled()
+    assert not page.publish_button.isEnabled()
+    assert all(page.table.item(0, c).flags() & editable for c in (2, 3))
+    page.table.item(0, 2).setText("3100")
+    page.table.item(0, 3).setText("1")
+    assert float(page.store.get_item(item.id).cost_reduction) == 100
+    assert page.publish_button.isEnabled()
+    assert page.clear_values_button.isEnabled()
+    page.table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
+    assert not page.table.item(0, 2).flags() & editable
+    assert page.store.get_item(item.id).cost == "3100"
+    assert page.store.act_link_item_ids(act.id) == [item.id]
+    second = page.store.list_items(page._current_period_id)[1]
+    page.store.update_item(second.id, included=True, cost="250", days_count=None, cost_reduction=None)
+    page._month_changed()
+    assert page.table.item(1, 3).flags() & editable
+
+
+def test_bulk_preparation_skips_months_without_sources(pages, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Yes)
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: QMessageBox.Ok)
+    fact, quality = pages.fixation, pages.quality
+    assert not fact.clear_month_button.isEnabled()
+    assert not quality.form_month_button.isEnabled()
+    fact._select_month(2)
+    assert not fact.fill_month_button.isEnabled() and fact.fill_period_button.isEnabled()
+    assert fact.table.item(0, 4).flags() & Qt.ItemFlag.ItemIsEditable
+    fact.table.item(0, 4).setText("777")
+    assert fact.clear_month_button.isEnabled()
+    fact.fill_period_button.click()
+    assert pages.repository.list_work_fixation_items(fact._current_period_id)[0].fact_total_cost == "777"
+    assert fact._current_month == 2
+    quality._select_month(3)
+    assert not quality.form_month_button.isEnabled() and quality.form_period_button.isEnabled()
+    quality.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
+    quality.form_period_button.click()
+    assert quality._current_month == 3 and quality.table.item(0, 0).checkState() == Qt.Checked
+    assert {p.month for p in quality.store.list_periods(pages.work_list.id, year=2026)} == {1, 2, 3}
+    quality.period_from.setCurrentIndex(2)
+    assert not quality.form_period_button.isEnabled()
+    assert quality.save_period_button.isEnabled()
+    quality.period_to.setCurrentIndex(0)
+    assert quality.period_from.currentData() == quality.period_to.currentData() == 1
+    assert quality.form_period_button.isEnabled()
+
+
+@pytest.mark.parametrize("kind", ["quality", "fixation"])
+def test_period_bounds_follow_list_and_year_but_not_month_or_connection(pages, kind):
+    page = getattr(pages, kind)
+    pages.repository.update_work_list_period(
+        pages.work_list.id, start_year=2026, start_month=8, end_year=2027, end_month=1,
+    )
+    page._work_list_changed()
+    assert (page.period_from.currentData(), page.period_to.currentData()) == (8, 12)
+    assert page.period_from.count() == 5
+    assert not page.month_buttons[7].isEnabled()
+    page.period_to.setCurrentIndex(1)
+    page._select_month(11)
+    page._refresh_integration_status()
+    assert (page.period_from.currentData(), page.period_to.currentData()) == (8, 9)
+    page.year_combo.setCurrentIndex(page.year_combo.findData(2027))
+    assert page._current_month == 1
+    assert page.period_to.currentData() == 1 and not page.period_to.isEnabled()
+    assert not page.period_from.isEnabled()
+    page.work_list_combo.setCurrentIndex(-1)
+    assert not page.year_combo.isEnabled()
+    assert not page.table.isEnabled()
+    assert not page.period_from.isEnabled() and not page.period_to.isEnabled()
+    assert not any(button.isEnabled() for button in page.month_buttons.values())
+    assert not page.publish_period_button.isEnabled() and not page.load_period_button.isEnabled()
+
+
+def test_mixed_selection_header_keyboard_navigation(pages, qt_app):
+    from PySide6.QtTest import QTest
+    page = pages.quality
+    page.table.item(0, 0).setCheckState(Qt.Checked)
+    page.show()
+    qt_app.processEvents()
+    page.include_all_button.setFocus()
+    assert qt_app.focusWidget() is page.include_all_button
+    QTest.keyClick(page.include_all_button, Qt.Key_Tab)
+    assert qt_app.focusWidget() is page.exclude_all_button
+    QTest.keyClick(page.exclude_all_button, Qt.Key_Backtab)
+    assert qt_app.focusWidget() is page.include_all_button
+    page.close()

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QStyle, QStyleOptionComboBox
+from PySide6.QtWidgets import QLabel
 from gis_jkh_assistant.gis_integration import IntegrationStatus
 
 import test_ui_workflow as workflows
@@ -99,7 +99,7 @@ def test_registry_menu_follows_live_command_state_without_stray_buttons(desktop,
     page._integration_busy = False
 
 
-def test_collapsed_unplanned_counter_tracks_database_without_erasing_rows(desktop):
+def test_unplanned_count_is_a_label_and_tracks_database_without_erasing_rows(desktop):
     window = desktop.window
     window.navigation.setCurrentRow(4)
     page = window.fixation_page
@@ -110,19 +110,18 @@ def test_collapsed_unplanned_counter_tracks_database_without_erasing_rows(deskto
     )
     page._load_unplanned_table()
     settle(desktop.app)
-    assert page.unplanned_toggle.text() == "Внеплановые работы: 1"
+    assert page.unplanned_label.text() == "Внеплановые работы: 1"
     before = desktop.repository.list_work_fixation_unplanned_items(period_id)
-    for _ in range(2):
-        page.unplanned_toggle.click()
-        settle(desktop.app)
+    assert isinstance(page.unplanned_label, QLabel)
+    settle(desktop.app)
     assert desktop.repository.list_work_fixation_unplanned_items(period_id) == before
     desktop.repository.delete_work_fixation_unplanned_item(item.id)
     page._load_unplanned_table()
-    assert page.unplanned_toggle.text() == "Внеплановые работы: 0"
+    assert page.unplanned_label.text() == "Внеплановые работы: 0"
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
-def test_month_context_and_recommendation_remain_visible_without_month_matrix(desktop, theme):
+def test_month_selection_and_recommendation_use_the_visible_month_buttons(desktop, theme):
     window = desktop.window
     getattr(window.settings_page, theme + "_radio").click()
     window.settings_page.scale_combo.setCurrentIndex(window.settings_page.scale_combo.findData(150))
@@ -135,12 +134,11 @@ def test_month_context_and_recommendation_remain_visible_without_month_matrix(de
         assert page.months_card.isVisibleTo(page)
         assert page.current_commands_label.isVisibleTo(page)
         assert page.period_commands_label.isVisibleTo(page)
-        assert page.month_combo.currentText() == "Сентябрь"
-        assert page.month_combo.width() >= page.month_combo.fontMetrics().horizontalAdvance("Сентябрь") + 45
-        option = QStyleOptionComboBox()
-        page.month_combo.initStyleOption(option)
-        edit_rect = page.month_combo.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, page.month_combo)
-        assert edit_rect.width() >= page.month_combo.fontMetrics().horizontalAdvance("Сентябрь")
+        assert page.month_buttons[9].isChecked()
+        assert "Сентябрь 2026" in page.current_commands_label.text()
+        assert not hasattr(page, "month_combo")
+        for button in page.month_buttons.values():
+            assert button.width() >= button.minimumSizeHint().width()
         for field in page.context_card.fields:
             assert field.isVisibleTo(page)
             rect = field.rect().translated(field.mapTo(page.page_scroll.viewport(), QPoint(0, 0)))

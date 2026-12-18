@@ -167,8 +167,19 @@ class MonthDatesDialog(QDialog):
         self.calendar.activated.connect(self._add_selected_date)
         self.remove_button.clicked.connect(self._remove_selected_date)
         self.clear_button.clicked.connect(self.dates_list.clear)
+        self.dates_list.itemSelectionChanged.connect(self._refresh_actions)
+        self.dates_list.model().rowsInserted.connect(self._refresh_actions)
+        self.dates_list.model().rowsRemoved.connect(self._refresh_actions)
+        self.dates_list.model().modelReset.connect(self._refresh_actions)
+        self.calendar.selectionChanged.connect(self._refresh_actions)
+        self._refresh_actions()
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+
+    def _refresh_actions(self, *_args) -> None:
+        self.remove_button.setEnabled(bool(self.dates_list.selectedItems()))
+        self.clear_button.setEnabled(bool(self.dates_list.count()))
+        self.add_button.setEnabled(self.calendar.selectedDate().toString(Qt.DateFormat.ISODate) not in self.dates())
 
     def _add_selected_date(self, *_args) -> None:
         self._append_date(self.calendar.selectedDate())
@@ -324,6 +335,7 @@ class PlanningPage(QWidget):
         active_months = set(active_months_for_work_list(work_list, year))
 
         items = self.repository.list_work_plan_items(self._current_plan_id)
+        historical = any(item.work_list_item_id is None for item in items)
         month_rows = self.repository.list_work_plan_months(self._current_plan_id)
         months = {
             (month_row.work_plan_item_id, month_row.month): month_row
@@ -370,10 +382,11 @@ class PlanningPage(QWidget):
                     cell.setData(_ORIGINAL_COUNT_ROLE, count)
                     cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
-                    if month not in active_months:
+                    if historical or month not in active_months:
                         cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
                         cell.setBackground(QBrush(QColor(color("readonly"))))
-                        cell.setToolTip("Этот месяц не входит в период перечня.")
+                        cell.setToolTip("Исторический план доступен только для просмотра." if historical
+                                        else "Этот месяц не входит в период перечня.")
                     else:
                         self._apply_dates_decoration(cell, dates)
                     self.table.setItem(row, column, cell)
@@ -392,6 +405,9 @@ class PlanningPage(QWidget):
 
     def _cell_changed(self, cell: QTableWidgetItem) -> None:
         if self._loading or cell.column() < 3:
+            return
+        if not cell.flags() & Qt.ItemFlag.ItemIsEditable:
+            self._restore_count(cell)
             return
         item_id = cell.data(_PLAN_ITEM_ID_ROLE)
         if not item_id:
@@ -435,8 +451,10 @@ class PlanningPage(QWidget):
             self._restore_count(cell)
             return
 
+        self.table.blockSignals(True)
         cell.setData(_ORIGINAL_COUNT_ROLE, count)
         cell.setText(str(count) if count else "")
+        self.table.blockSignals(False)
         self._refresh_row_total(cell.row())
         self._update_plan_status()
 
@@ -491,6 +509,7 @@ class PlanningPage(QWidget):
         self._apply_dates_decoration(cell, new_dates)
         self.table.blockSignals(False)
         self._refresh_row_total(row)
+        self._update_plan_status()
 
     def _clear_selected_cells(self) -> None:
         if not self._current_plan_id:
@@ -507,7 +526,7 @@ class PlanningPage(QWidget):
             if cell is None or not (cell.flags() & Qt.ItemFlag.ItemIsEditable):
                 continue
             item_id = cell.data(_PLAN_ITEM_ID_ROLE)
-            if not item_id:
+            if not item_id or not cell.text():
                 continue
             month = index.column() - 2
             key = (str(item_id), month)
@@ -543,7 +562,7 @@ class PlanningPage(QWidget):
 
         for row in affected_rows:
             self._refresh_row_total(row)
-
+        self._update_plan_status()
 
     def _distribute(self) -> None:
         if not self._current_plan_id or not self._current_work_list_id:

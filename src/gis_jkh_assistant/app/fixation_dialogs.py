@@ -256,6 +256,10 @@ class AddUnplannedWorkDialog(QDialog):
 
         self.photo_list = QListWidget()
         self.photo_list.setMaximumHeight(120)
+        self.remove_photo_button.setEnabled(False)
+        self.photo_list.itemSelectionChanged.connect(
+            lambda: self.remove_photo_button.setEnabled(bool(self.photo_list.selectedItems()))
+        )
         root.addWidget(self.photo_list)
 
         hint = QLabel(

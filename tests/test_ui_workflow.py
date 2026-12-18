@@ -618,7 +618,9 @@ def test_planning_lifecycle_tracks_edits_even_within_the_same_second(desktop, mo
     page._load_table()
     assert page.workflow._key == "load"
     assert page.distribute_button.isVisibleTo(page)
+    assert not page.clear_button.isEnabled() and not page.publish_button.isEnabled()
     page.table.item(0, 3).setText("12")
+    assert page.clear_button.isEnabled() and page.publish_button.isEnabled()
     assert page.workflow.primary.text() == "Разместить план"
     workers = []
 
@@ -662,6 +664,9 @@ def test_historical_plan_explains_why_it_cannot_be_published(desktop):
     assert not page.publish_button.isEnabled()
     assert not page.workflow.primary.isEnabled()
     assert "Исторический план" in page.workflow.reason.text()
+    from PySide6.QtCore import Qt
+    assert not page.table.item(0, 3).flags() & Qt.ItemFlag.ItemIsEditable
+    assert not page.distribute_button.isEnabled() and not page.clear_button.isEnabled()
     assert page.load_gis_button.isEnabled()
 
 

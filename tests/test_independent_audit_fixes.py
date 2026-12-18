@@ -187,7 +187,8 @@ def test_compact_context_retains_visible_labels_and_table_space(desktop):
     # Keep the full context, direct commands and five-row table reachable.
     commands = [
         group.actions.itemAt(i).widget()
-        for group in (p.month_commands_group, p.period_commands_group, p.acts_commands_group)
+        for group in (p.range_group, p.import_group, p.preparation_group, p.acts_commands_group,
+                      p.export_group, p.danger_group)
         for i in range(group.actions.count())
     ]
     viewport = p.page_scroll.viewport()
@@ -216,7 +217,11 @@ def test_act_empty_state_and_wrapped_status_preserve_links(desktop):
                          period_from='01.01.2026', period_to='31.01.2026', file_name='очень-длинный-файл'*30+'.pdf',
                          description='fixture', content_type='application/pdf', content=b'%PDF-fixture', generated=True)
     d._reload(act.id)
-    assert all(b.isEnabled() for b in d.selection_buttons) and d.save_copy_button.isEnabled()
+    assert [b.isEnabled() for b in d.selection_buttons] == [True, False, True]
+    assert not d.generate_button.isEnabled() and d.save_copy_button.isEnabled()
+    p.store.set_items_included(p._current_period_id, True)
+    d._reload(act.id)
+    assert all(b.isEnabled() for b in d.selection_buttons) and d.generate_button.isEnabled()
     assert '\nСформирован программой' in d.list.item(0).text()
     assert 'Файл есть' in d.list.item(0).text()
     assert act.file_name in d.list.item(0).toolTip()
@@ -293,6 +298,7 @@ def test_unit_lookup_failure_and_changed_context_do_not_generate_pdf(desktop, me
 def test_closing_act_dialog_during_preparation_does_not_generate_pdf(desktop, monkeypatch):
     p = _select_page(desktop, 4)
     item = desktop.repository.list_work_list_items(desktop.work_list.id)[0]
+    p.store.set_items_included(p._current_period_id, True)
     with desktop.repository.connection:
         desktop.repository.connection.execute('UPDATE work_list_items SET unit_name=NULL WHERE id=?', (item.id,))
     monkeypatch.setattr(quality_page, 'GisIntegrationWorker', ControlledWorker)

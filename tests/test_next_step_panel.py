@@ -52,8 +52,9 @@ def test_toggle_guidance_preserves_commands_context_and_survives_layout_changes(
             assert commands[index].isVisibleTo(page)
             if index in (3, 4):
                 assert page.months_card.isVisibleTo(page)
-                assert page.month_commands_group.isVisibleTo(page)
-                assert page.period_commands_group.isVisibleTo(page)
+                for group in (page.range_group, page.import_group, page.preparation_group,
+                              page.export_group, page.danger_group):
+                    assert group.isVisibleTo(page)
     settings.dark_radio.click()
     for page in _pages(window):
         assert page.workflow.isHidden()

@@ -58,7 +58,9 @@ class MonthSelectorCard(SectionCard):
     """Choose rows from real month-label widths, including larger UI text."""
 
     def __init__(self, page):
-        super().__init__()
+        # The grid sets its own fixed height. A second height-for-width
+        # estimate from the box layout can overlap the next command group.
+        super().__init__(reserve_height=True)
         self.body.setContentsMargins(6, 2, 6, 2)
         self.body.setSpacing(2)
         self.page = page
@@ -135,7 +137,9 @@ def context_for(page, *, downstream: bool = True) -> ContextBar:
         page.work_list_combo.hide()
         page.work_list_combo.setPlaceholderText("Выберите размещённый перечень")
         page.year_combo = SafeComboBox()
-        context.add_field("Год", page.year_combo)
+        page.year_combo.setAccessibleName("Год")
+        page.year_combo.setMinimumContentsLength(5)
+        page.year_combo.setSizeAdjustPolicy(SafeComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
     page.context_card = context
     return context
 
@@ -305,6 +309,29 @@ def connect_context(page):
     page.year_combo.currentIndexChanged.connect(page._year_changed)
 
 
+def _year_row(page, root, *controls):
+    container = QWidget()
+    row = QHBoxLayout(container)
+    row.setContentsMargins(8, 0, 8, 0)
+    label = QLabel("Год")
+    label.setObjectName("ContextCaption")
+    label.setBuddy(page.year_combo)
+    row.addWidget(label)
+    row.addWidget(page.year_combo)
+    for control in controls:
+        row.addWidget(control, 1)
+    root.addWidget(container)
+
+
+def _command_row(title, *buttons):
+    group = CommandGroup(title, inline=True)
+    for button in buttons:
+        button.setProperty("compactCommand", True)
+        group.actions.addWidget(button)
+        button.show()
+    return group
+
+
 def build_planning(page, table_class):
     root = page_root(page, "Планирование", "Размещённый перечень → план на год → ГИС ЖКХ")
     root.addWidget(context_for(page))
@@ -325,7 +352,7 @@ def build_planning(page, table_class):
     page.plan_status = QLabel()
     page.plan_status.setObjectName("Muted")
     page.plan_status.setWordWrap(True)
-    root.addWidget(page.plan_status)
+    _year_row(page, root, page.plan_status)
     root.addWidget(page.operation_status)
     page.empty_hint = QLabel("Выберите размещённый перечень. Если его ещё нет, начните в разделе «Перечни работ и услуг».")
     page.empty_hint.setWordWrap(True)
@@ -338,10 +365,8 @@ def build_planning(page, table_class):
     page.dates_button = QPushButton("Даты выбранной ячейки…")
     set_button_icon(page.dates_button, "calendar")
     page.dates_button.setToolTip("Открыть конкретные даты выбранного месяца: Alt+D или двойной щелчок")
-    for button in (page.distribute_button, page.dates_button, page.clear_button):
-        card.actions.addWidget(button)
-        button.show()
-    _action_row(card, (page.load_gis_button, page.publish_button))
+    card.body.addWidget(_command_row("Импорт из ГИС ЖКХ", page.load_gis_button))
+    card.body.addWidget(_command_row("Заполнение плана", page.distribute_button, page.dates_button))
     hint = QLabel("Количество сохраняется сразу. Alt+D или двойной щелчок — даты; Del — очистить выделенные ячейки.")
     hint.setWordWrap(True)
     hint.setObjectName("Muted")
@@ -352,6 +377,8 @@ def build_planning(page, table_class):
     page.table.setEditTriggers(QAbstractItemView.EditTrigger.SelectedClicked | QAbstractItemView.EditTrigger.EditKeyPressed | QAbstractItemView.EditTrigger.AnyKeyPressed)
     card.body.addWidget(page.table, 1)
     card.body.addWidget(hint)
+    card.body.addWidget(_command_row("Экспорт в ГИС ЖКХ", page.publish_button))
+    card.body.addWidget(_command_row("Очистка", page.clear_button))
     root.addWidget(card, 1)
     connect_context(page)
     page.table.itemChanged.connect(page._cell_changed)
@@ -379,7 +406,7 @@ def build_planning(page, table_class):
     def show_cell_menu(position=None):
         dates_available()
         dates_action.setEnabled(page.dates_button.isEnabled())
-        clear_action.setEnabled(bool(page.table.isEnabled() and any(item.column() >= 3 and item.flags() & Qt.ItemFlag.ItemIsEditable for item in page.table.selectedItems())))
+        clear_action.setEnabled(bool(page.table.isEnabled() and any(item.column() >= 3 and item.text() and item.flags() & Qt.ItemFlag.ItemIsEditable for item in page.table.selectedItems())))
         point = position if position is not None else page.table.visualItemRect(page.table.currentItem()).center()
         page.table.cell_actions.popup(page.table.viewport().mapToGlobal(point))
     page.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -387,7 +414,10 @@ def build_planning(page, table_class):
     page.table.context_menu_requested.connect(show_cell_menu)
     dates_available()
     from .work_list_selector import install_selector
-    install_selector(page, root, page.work_list_combo)
+    install_selector(page, root, page.work_list_combo, following_controls=(
+        page.load_gis_button, page.distribute_button, page.dates_button, page.table,
+        page.publish_button, page.clear_button,
+    ))
     page._set_plan_enabled(False)
 
 
@@ -395,13 +425,10 @@ def build_monthly(page, kind: str):
     quality = kind == "quality"
     root = page_root(page, "Оценка качества" if quality else "Фиксация работ и услуг",
                      "Работы, акты и оценка выбранного месяца" if quality else "Фактические показатели выбранного месяца")
-    context = context_for(page)
-    page.month_combo = SafeComboBox()
-    for month, name in enumerate(MONTHS, 1):
-        page.month_combo.addItem(name, month)
-    page.month_combo.currentIndexChanged.connect(lambda: page._select_month(page.month_combo.currentData()))
-    context.add_field("Месяц просмотра", page.month_combo)
-    root.addWidget(context)
+    root.addWidget(context_for(page))
+    page.current_commands_label = QLabel()
+    page.current_commands_label.setObjectName("ToolbarGroupLabel")
+    _year_row(page, root, page.current_commands_label)
     months = MonthSelectorCard(page)
     page.months_card = months
     page.month_details_button = QPushButton("Все месяцы…", page)
@@ -513,19 +540,12 @@ def build_monthly(page, kind: str):
         _quality_data(page, root)
     else:
         _fixation_data(page, root)
+    from .monthly_commands import build_output_commands
+    build_output_commands(page, root, quality=quality)
     connect_context(page)
     page.scope_switcher.scopeChanged.connect(page._scope_changed)
     page.table.itemChanged.connect(page._table_item_changed)
-    page._set_enabled(False)
-    chain = [page.organization_combo, page.house_combo, page.work_list_combo, page.year_combo,
-             page.month_combo, *page.scope_switcher.buttons.values(), page.workflow.primary,
-             page.workflow.help_button, page.month_details_button, *page.month_buttons.values()]
-    chain += [page.month_acts_button, page.selection_actions, page.acts_actions, page.data_actions] if quality else [page.plan_reference_checkbox, page.data_actions]
-    if quality:
-        chain += [page.include_all_button, page.exclude_all_button]
-    chain += [page.table]
-    for before, after in zip(chain, chain[1:]):
-        QWidget.setTabOrder(before, after)
+    page._refresh_gis_buttons()
     # Month/period commands are explicit; the old recommendation switch remains
     # available to controller compatibility, not as a second scope selector.
     page.scope_row.hide()
@@ -541,15 +561,26 @@ def build_monthly(page, kind: str):
         page.scope_hint.hide()
         page.action_scope_hint.hide()
     from .work_list_selector import install_selector
-    install_selector(page, root, page.work_list_combo)
+    controls = [*page.month_buttons.values(), page.period_from, page.period_to]
+    for group in (page.import_group, page.preparation_group):
+        controls.extend(_group_buttons(group))
+    if quality:
+        controls.extend((page.include_all_button, page.exclude_all_button, page.table))
+        controls.extend(_group_buttons(page.acts_commands_group))
+        controls.append(page.acts_help_button)
+    else:
+        controls.extend((page.plan_reference_checkbox, page.table,
+                         page.add_unplanned_button, page.unplanned_table))
+    for group in (page.export_group, page.danger_group):
+        controls.extend(_group_buttons(group))
+    install_selector(page, root, page.work_list_combo, following_controls=controls)
 
 
-def _action_row(card, buttons):
-    actions = ActionFlowLayout()
-    for button in buttons:
-        actions.addWidget(button)
-        button.show()
-    card.body.addLayout(actions)
+def _group_buttons(group):
+    for index in range(group.actions.count()):
+        widget = group.actions.itemAt(index).widget()
+        if isinstance(widget, QPushButton):
+            yield widget
 
 
 def _quality_commands(page):
@@ -623,19 +654,18 @@ def _quality_data(page, root):
         hidden.hide()
     page.month_acts_button.setText("Акты…")
     page.month_acts_button.setToolTip("Открыть акты этого месяца: добавить документ, создать PDF или выбрать работы для акта.")
-    page.auto_act_month_button.setText("Сформировать автоматический акт за месяц")
-    page.auto_act_period_button.setText("Сформировать автоматические акты за период")
+    page.auto_act_month_button.setText("Сформировать акт месяца")
+    page.auto_act_period_button.setText("Сформировать акты периода")
     page.create_act_button.setText("Подготовить PDF вручную…")
     page.upload_acts_button.setText("Добавить готовый акт…")
     build_commands(page, card, quality=True)
-    page.acts_commands_group = CommandGroup("Работа с актами")
+    page.acts_commands_group = CommandGroup("Работа с актами", inline=True)
     for button in (page.month_acts_button, page.upload_acts_button,
                    page.auto_act_month_button, page.auto_act_period_button):
         button.setProperty("compactCommand", True)
         page.acts_commands_group.actions.addWidget(button)
         button.show()
     page.month_acts_button.setMinimumWidth(page.month_acts_button.minimumSizeHint().width())
-    card.body.addWidget(page.acts_commands_group)
     from .assessment_header import AssessmentHeader
     page.table = viewport_table(table(["В оценку", "Работа / услуга", "Плата / мес., руб.", "Дни нарушения", "Дней в месяце", "Перерасчёт, руб.", "Акты"], name_column=1, header_class=AssessmentHeader))
     page.table.horizontalHeader().bind_commands(page.include_all_button, page.exclude_all_button)
@@ -655,19 +685,20 @@ def _quality_data(page, root):
     page.selected_act_button.clicked.connect(page._open_selected_acts)
     page.acts_commands_group.actions.addWidget(page.selected_act_button)
     card.body.addWidget(page.table, 1)
+    card.body.addWidget(page.acts_commands_group)
     page.table.currentCellChanged.connect(
         lambda *_: page._update_selected_act_button()
     )
     page.month_acts_summary = QLabel("Акты месяца: —")
     page.month_acts_summary.setObjectName("Muted")
     page.month_acts_summary.setWordWrap(True)
-    help_button = QPushButton("Об актах…")
+    page.acts_help_button = help_button = QPushButton("Об актах…")
     set_button_icon(help_button, "act")
     help_button.setProperty("compactCommand", True)
     help_button.setToolTip("Акты и перерасчёт: правила подготовки документов")
     help_button.setCheckable(True)
     page.acts_explanation = QLabel(
-        'Для акта выполненных работ оставьте поля перерасчёта пустыми. Автоакт создаётся по фактическим показателям. PDF можно подготовить вручную в окне «Акты». Там же выберите работы, к которым относится документ.\nДля нарушения качества добавьте готовый документ и укажите число дней нарушения. Проект можно сохранить без актов; для размещения нужны акты.'
+        'Для акта выполненных работ оставьте поля перерасчёта пустыми. Автоакт создаётся по фактическим показателям. PDF можно подготовить вручную в окне «Акты». Там же выберите работы, к которым относится документ.\nДля нарушения качества добавьте готовый документ с типом «Акт нарушения качества». Отметьте работу в оценке и укажите число дней нарушения. Проект можно сохранить без актов; для размещения нужны акты.'
     )
     page.acts_explanation.setWordWrap(True)
     page.acts_explanation.setObjectName("Muted")
@@ -692,11 +723,11 @@ def _fixation_data(page, root):
     _monthly_data_menu(page, direct_month_fill=True)
     page.plan_reference_checkbox = QCheckBox("Плановые значения рядом с фактом")
     page.plan_reference_checkbox.setToolTip("Плановые показатели рядом с фактическими для сравнения")
-    card.actions.addWidget(page.plan_reference_checkbox)
     page.data_actions.setParent(page.command_host)
     page.data_actions.hide()
     from .monthly_commands import build_commands
     build_commands(page, card, quality=False)
+    card.body.addWidget(page.plan_reference_checkbox)
     page.table = viewport_table(table(["Работа / услуга", "Цена факт", "Объём факт", "Кол-во факт", "Стоимость факт", "Цена план", "Объём план", "Кол-во план", "Стоимость план", "Фото", "Статус"]))
     page.table.setProperty("compactTable", True)
     page.plan_reference_checkbox.toggled.connect(page._show_plan_reference)
@@ -708,10 +739,8 @@ def _fixation_data(page, root):
     page.table.setToolTip(note.text())
     card.body.addWidget(page.month_status)
     unplanned_row = QHBoxLayout()
-    page.unplanned_toggle = QPushButton("Внеплановые работы: 0")
-    page.unplanned_toggle.setFlat(True)
-    page.unplanned_toggle.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-    unplanned_row.addWidget(page.unplanned_toggle)
+    page.unplanned_label = QLabel("Внеплановые работы: 0")
+    unplanned_row.addWidget(page.unplanned_label)
     unplanned_row.addWidget(page.add_unplanned_button)
     page.add_unplanned_button.show()
     unplanned_row.addStretch(1)
@@ -722,6 +751,7 @@ def _fixation_data(page, root):
     page.unplanned_table.setProperty("preferredVisibleRows", 1)
     viewport_table(page.unplanned_table)
     page.unplanned_splitter = WorkspaceSplitter()
+    page.unplanned_splitter.setHandleWidth(4)
     page.unplanned_splitter.setProperty("mainWorkspace", True)
     page.unplanned_splitter.setChildrenCollapsible(False)
     page.unplanned_splitter.addWidget(card)
@@ -735,8 +765,10 @@ def _fixation_data(page, root):
         if not isValid(page.unplanned_table):
             return
         count = page.unplanned_table.rowCount()
-        page.unplanned_toggle.setText(f"Внеплановые работы: {count}")
-        page.unplanned_toggle.setAccessibleDescription(f"{count} строк выбранного месяца. Внеплановые работы видны под основной таблицей.")
+        page.unplanned_table.setVisible(count > 0)
+        page.unplanned_label.setText(f"Внеплановые работы: {count}")
+        page.unplanned_label.setAccessibleDescription(f"{count} строк выбранного месяца. Внеплановые работы видны под основной таблицей.")
+    update_count()
     page.unplanned_table.model().rowsInserted.connect(update_count)
     page.unplanned_table.model().rowsRemoved.connect(update_count)
     page.unplanned_table.model().modelReset.connect(update_count)

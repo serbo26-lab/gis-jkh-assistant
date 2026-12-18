@@ -13,9 +13,10 @@ from gis_jkh_assistant.quality_assessment import helper_supports_quality_assessm
 from gis_jkh_assistant.work_fixation import helper_supports_fixations, item_has_fact
 from gis_jkh_assistant.work_planning import (
     active_months_for_work_list, build_gis_work_plan_command_payload,
-    helper_supports_work_plans,
+    helper_supports_work_plans, integral_quantity,
 )
 
+from .monthly_commands import has_recalculation, source_months
 from .page_layouts import MONTHS, month_button_text
 from .workflow_state import MonthState, fixation_step, quality_step
 from .workflow_widgets import repolish
@@ -44,10 +45,10 @@ def busy(page) -> bool:
 
 
 def context_lock(page, locked: bool):
-    for name in ("organization_combo", "house_combo", "work_list_combo", "year_combo", "scope_switcher"):
-        control = getattr(page, name, None)
-        if control is not None:
-            control.setEnabled(not locked)
+    for control in (page.organization_combo, page.house_combo, page.work_list_combo, page.year_combo):
+        control.setEnabled(not locked and control.count() > 0)
+    if hasattr(page, "scope_switcher"):
+        page.scope_switcher.setEnabled(not locked and bool(page._current_period_id))
 
 
 def _target(page):
@@ -64,11 +65,38 @@ def _scope_label(page, active, year):
     return "" if month and year else "Выберите месяц"
 
 
+def _local_commands(page, quality, local, sources, clearable, auto_acts, selected):
+    month = page._current_month
+    fill = page.form_month_button if quality else page.fill_month_button
+    bulk = page.form_period_button if quality else page.fill_period_button
+    clear = page.clear_values_button if quality else page.clear_month_button
+    clear_bulk = page.clear_period_values_button if quality else page.clear_period_button
+    source = "фактических показателей" if quality else "плановых работ"
+    fill.setEnabled(local and month in sources)
+    bulk.setEnabled(local and bool(sources.intersection(selected)))
+    fill.setToolTip("Заполнить открытый месяц." if month in sources else f"В этом месяце нет {source}.")
+    bulk.setToolTip(f"Месяцы без {source} будут пропущены. Перед заменой появится подтверждение.")
+    clear.setEnabled(local and month in clearable)
+    clear_bulk.setEnabled(local and bool(clearable.intersection(selected)))
+    if quality:
+        page.auto_act_month_button.setEnabled(local and month in auto_acts)
+        page.auto_act_period_button.setEnabled(local and bool(auto_acts.intersection(selected)))
+        for button in (page.auto_act_month_button, page.auto_act_period_button):
+            button.setToolTip("Включите в оценку работы без готового или загруженного из ГИС акта.")
+        for button in (page.month_acts_button, page.create_act_button, page.upload_acts_button):
+            button.setEnabled(local and page.table.rowCount() > 0)
+        checks = [page.table.item(row, 0).checkState() for row in range(page.table.rowCount())]
+        page.include_all_button.setEnabled(local and Qt.CheckState.Unchecked in checks)
+        page.exclude_all_button.setEnabled(local and Qt.CheckState.Checked in checks)
+    else:
+        page.plan_reference_checkbox.setEnabled(local and page.table.rowCount() > 0)
+
+
 def refresh_monthly(page, kind: str):
     if not hasattr(page, "workflow"):
         return
     quality = kind == "quality"
-    from .monthly_commands import period_months, refresh_commands
+    from .monthly_commands import period_months, refresh_commands, sync_range
     page.stop_queue_button.setVisible(page._queue_running)
     page.stop_queue_button.setEnabled(not getattr(page, "_stop_queue_requested", False))
     work_list, year, house = _target(page)
@@ -104,12 +132,15 @@ def refresh_monthly(page, kind: str):
     net_ready = local and not net_reason
     load = page.load_gis_button if quality else page.load_month_button
     load_reason = net_reason
-    if work_list and (not house or not (house.fias_house_guid or house.gis_house_guid)):
+    if work_list and not work_list.gis_work_list_guid:
+        load_reason = "Проверьте статус перечня в ГИС ЖКХ."
+    elif work_list and (not house or not (house.fias_house_guid or house.gis_house_guid)):
         load_reason = "В разделе «Дома» нажмите «Загрузить дома»: для обмена нужны идентификаторы дома из ГИС."
     for button in (load, page.load_period_button):
         button.setEnabled(local and not load_reason)
         button.setToolTip(load_reason or "Загрузить данные месяца из ГИС. Если в программе уже есть данные, перед заменой появится подтверждение.")
     page.load_period_button.setToolTip(load_reason or "Загрузить данные за выбранный диапазон месяцев. Месяцы без сведений в ГИС будут пропущены.")
+    sync_range(page, active, locked=not local)
     selected_period_months = period_months(page, active)
     unloaded = set()
     all_states = []
@@ -120,20 +151,37 @@ def refresh_monthly(page, kind: str):
     cached_key, cached_states = getattr(page, "_workflow_month_snapshot", (None, {}))
     if cached_key != snapshot_key:
         cached_states = {}
+        page._source_months = source_months(page, quality=quality)
+    sources = page._source_months
+    clearable = set()
+    auto_acts = set()
     for month, button in page.month_buttons.items():
         button.setEnabled(month in active and not locked)
         button.setChecked(month == page._current_month)
         period = by_month.get(month)
         status = str(period.gis_status or "LOCAL").upper() if period else "LOCAL"
         error = period.gis_last_error if period else None
-        if month in cached_states:
-            has_data, validation = cached_states[month]
-        else:
-            has_data = (any(i.included for i in page.store.list_items(period.id)) if quality
-                        else page._period_has_data(period.id)) if period else False
+        if month not in cached_states:
+            has_data = can_clear = can_generate = False
+            if period and quality:
+                items = page.store.list_items(period.id)
+                has_data = any(item.included for item in items)
+                can_clear = has_recalculation(items)
+                can_generate = any(
+                    item.included and not any(not act.generated for act in page.store.list_acts(item.id))
+                    for item in items
+                )
+            elif period:
+                can_clear = any(item_has_fact(i) for i in page.repository.list_work_fixation_items(period.id))
+                has_data = can_clear or page._period_has_data(period.id)
             validation = ((page._validation_error(period.id, require_acts=True) if quality
                            else page._validation_error(period.id)) if has_data else None)
-            cached_states[month] = (has_data, validation)
+            cached_states[month] = (has_data, validation, can_clear, can_generate)
+        has_data, validation, can_clear, can_generate = cached_states[month]
+        if can_clear:
+            clearable.add(month)
+        if can_generate:
+            auto_acts.add(month)
         probe = page.repository.get_setting(f"ui.remote_probe.{kind}.{period.id}") if period else None
         known = bool(period and period.gis_last_sync_at) or probe in {"missing", "found"}
         if not known and not has_data:
@@ -155,22 +203,12 @@ def refresh_monthly(page, kind: str):
         button.setProperty("monthState", suffix)
         button.setText(month_button_text(month, suffix, getattr(page, "_dense_monthly", False)))
         button.setAccessibleName(f"{MONTHS[month - 1]} {year}: {suffix}")
-        page.month_combo.setItemText(month - 1, MONTHS[month - 1])
-        from PySide6.QtCore import Qt
-        page.month_combo.setItemData(month - 1, f"{MONTHS[month - 1]}: {suffix}", Qt.ItemDataRole.ToolTipRole)
         button.setToolTip(error or (f"{MONTHS[month - 1]} {year}: {suffix}" if year else suffix))
         if button.property("tone") != tone:
             button.setProperty("tone", tone)
             repolish(button)
         if month in active:
             all_states.append(MonthState(month, status, has_data, validation, error))
-    # The compact picker shares the same selected month and real availability.
-    page.month_combo.blockSignals(True)
-    for index in range(page.month_combo.count()):
-        page.month_combo.model().item(index).setEnabled(index + 1 in active)
-    page.month_combo.setCurrentIndex(page.month_combo.findData(page._current_month))
-    page.month_combo.setEnabled(bool(active) and not locked)
-    page.month_combo.blockSignals(False)
     page._workflow_month_snapshot = (snapshot_key, cached_states)
     states = [s for s in all_states if s.month in selected_period_months] if page._scope_is_period() else [s for s in all_states if s.month == page._current_month]
     failed_id = page._queue_failed_period_id
@@ -180,15 +218,7 @@ def refresh_monthly(page, kind: str):
     page.continue_queue_button.setEnabled(retry_here and not locked and not net_reason)
     if retry_here:
         page.continue_queue_button.setText(f"Продолжить с {MONTHS[failed_period.month - 1]} {year}")
-    for name in (("form_month_button", "form_period_button", "auto_act_month_button", "auto_act_period_button",
-                  "clear_values_button", "clear_period_values_button", "include_all_button", "exclude_all_button",
-                  "month_acts_button", "create_act_button", "upload_acts_button")
-                 if quality else ("fill_month_button", "fill_period_button", "clear_month_button", "clear_period_button")):
-        getattr(page, name).setEnabled(local)
-    fill_button = page.form_month_button if quality else page.fill_month_button
-    fill_button.setToolTip("Заполнить данные выбранного месяца.")
-    period_fill = page.form_period_button if quality else page.fill_period_button
-    period_fill.setToolTip("Обновить данные всех доступных месяцев в границах перечня, включая ранее заполненные и размещённые. Перед заменой появится подтверждение.")
+    _local_commands(page, quality, local, sources, clearable, auto_acts, selected_period_months)
     filled = [s for s in states if s.has_data]
     ids_reason = ""
     if work_list and not work_list.gis_work_list_guid:
@@ -251,7 +281,7 @@ def refresh_monthly(page, kind: str):
     key, title, action, detail, stage, done = step.key, step.title, step.action, step.detail, step.stage, step.done
     reason = ""
     if not has_context:
-        key, title, action, detail, stage, done = "context", "Выберите рабочий контекст", "К перечням", "Для работы нужен размещённый перечень и год.", 0, frozenset()
+        key, title, action, detail, stage, done = "context", "Выберите дом, перечень и год", "К перечням", "Для работы нужен размещённый перечень и год.", 0, frozenset()
         page.workflow.register("context", lambda: page.workflow.navigateRequested.emit(1))
     elif retry_here:
         key, title, action, detail = "resume", "Очередь остановлена", page.continue_queue_button.text(), failed_period.gis_last_error or "Проверьте причину в строке операции и повторите оставшиеся месяцы."
@@ -276,9 +306,7 @@ def refresh_monthly(page, kind: str):
         else:
             key, action = None, "Все оценки размещены"
     if quality and key == "form":
-        fixation = page.repository.list_work_fixation_periods(work_list.id, year=year) if work_list else []
-        source_months = {p.month for p in fixation if any(item_has_fact(i) for i in page.repository.list_work_fixation_items(p.id))}
-        missing = [s.month for s in states if not s.has_data and s.month in source_months]
+        missing = [s.month for s in states if not s.has_data and s.month in sources]
         if not missing and not filled:
             key, title, action, detail = "fixation", "Сначала заполните фиксацию", "К фиксации", "Сначала заполните факт в «Фиксации работ и услуг». Работы для оценки также можно отметить вручную."
             page.workflow.register("fixation", lambda: page.workflow.navigateRequested.emit(3))
@@ -291,7 +319,7 @@ def refresh_monthly(page, kind: str):
                 key, title, action = "fixation", "Все сформированные оценки размещены", "К фиксации"
                 page.workflow.register("fixation", lambda: page.workflow.navigateRequested.emit(3))
     if page._scope_is_period() and filled and key in {"form", "fill"}:
-        empty_months = [s.month for s in states if not s.has_data and (not quality or s.month in source_months)]
+        empty_months = [s.month for s in states if not s.has_data and (not quality or s.month in sources)]
         target_month = empty_months[0]
         def open_missing():
             page._select_month(target_month)
@@ -301,10 +329,7 @@ def refresh_monthly(page, kind: str):
         detail = (f"Пустых месяцев: {len(empty_months)}. Откройте один месяц для дозаполнения. "
                   "Заполнение всего периода заменяет данные и в уже заполненных месяцах.")
     if not quality and key == "fill" and work_list:
-        plan = page.repository.get_work_plan_for_list_year(work_list.id, year)
-        plan_months = page.repository.list_work_plan_months(plan.id) if plan else []
-        selected_months = {s.month for s in states}
-        if not any(row.month in selected_months and (row.count or row.dates_json) for row in plan_months):
+        if not any(s.month in sources for s in states):
             key, stage, title, action, detail, done = "plan", 0, "Сначала заполните план", "К планированию", "В выбранном периоде нет заполненного плана. Заполните его в «Планировании» или внесите факт вручную.", frozenset()
             page.workflow.register("plan", lambda: page.workflow.navigateRequested.emit(2))
     if has_context and any(state.month in unloaded for state in states) and not filled and not retry_here:
@@ -323,7 +348,6 @@ def refresh_monthly(page, kind: str):
         repolish(page.operation_status)
     recommended_commands = {
         "form": ("form_month_button", "form_period_button"),
-        "acts": ("auto_act_month_button", "auto_act_period_button"),
         "save": ("save_button", "save_period_button"),
         "publish": ("publish_button", "publish_period_button") if quality
                    else ("publish_month_button", "publish_period_button"),
@@ -331,9 +355,12 @@ def refresh_monthly(page, kind: str):
     }
     if key in recommended_commands:
         month_command, period_command = recommended_commands[key]
-        action = getattr(page, period_command if page._scope_is_period() else month_command).text()
+        target = getattr(page, period_command if page._scope_is_period() else month_command)
+        action = target.text()
+        if not target.isEnabled() and not reason:
+            reason = target.toolTip() or "Нет доступных данных для выбранного действия."
     page.workflow.show_step(stage, title, detail, key, action, reason=reason, done=set(done))
-    refresh_commands(page, active, locked=locked)
+    refresh_commands(page, active)
     if quality and hasattr(page, "current_commands_label"):
         page.scope_hint.hide()
         page.action_scope_hint.hide()
@@ -407,18 +434,20 @@ def refresh_planning(page):
     context_lock(page, locked)
     local = bool(plan) and not locked
     page.table.setEnabled(local)
-    page.distribute_button.setEnabled(local)
     cell = page.table.currentItem()
     page.dates_button.setEnabled(bool(local and cell and cell.column() >= 3 and cell.flags() & Qt.ItemFlag.ItemIsEditable))
-    page.clear_button.setEnabled(local)
     page.empty_hint.setVisible(not plan)
     net_reason = connection_reason(page, helper_supports_work_plans)
-    page.load_gis_button.setEnabled(local and not net_reason)
-    page.load_gis_button.setToolTip(net_reason)
+    load_reason = net_reason or ("" if work_list and work_list.gis_work_list_guid
+                                 else "Выберите размещённый перечень с идентификатором ГИС.")
+    page.load_gis_button.setEnabled(local and not load_reason)
+    page.load_gis_button.setToolTip(load_reason)
     if hasattr(page, "list_selector"):
         page.list_selector.queue_sync()
     reason = ""
     if not plan or not work_list:
+        page.distribute_button.setEnabled(False)
+        page.clear_button.setEnabled(False)
         page.publish_button.setEnabled(False)
         page.workflow.register("context", lambda: page.workflow.navigateRequested.emit(1))
         page.workflow.show_step(0, "Нужен размещённый перечень", "Выберите перечень и год, чтобы открыть план.", "context", "К перечням")
@@ -428,7 +457,16 @@ def refresh_planning(page):
     items = page.repository.list_work_plan_items(plan.id)
     months = page.repository.list_work_plan_months(plan.id)
     filled = any(row.count or row.dates_json for row in months)
-    if any(item.work_list_item_id is None for item in items):
+    historical = any(item.work_list_item_id is None for item in items)
+    distributable = any((integral_quantity(item.list_quantity) or 0) > 0 for item in items)
+    page.distribute_button.setEnabled(local and not historical and distributable)
+    page.distribute_button.setToolTip(
+        "Исторический план доступен только для просмотра." if historical else
+        "Распределить количество работ по месяцам." if distributable else
+        "В перечне нет работ с целым положительным количеством."
+    )
+    page.clear_button.setEnabled(local and not historical and filled)
+    if historical:
         reason = "Исторический план содержит работы вне текущего перечня. Доступны загрузка и просмотр."
     else:
         try:
@@ -440,9 +478,12 @@ def refresh_planning(page):
     # Legacy timestamps alone do not prove that current values match the server.
     # Only a successfully applied load or the exact published snapshot is trusted.
     placed = bool(plan.gis_work_plan_guid and plan.gis_status == "SAVED" and saved == fingerprint and not plan.gis_last_error)
-    page.publish_button.setEnabled(local and not net_reason and not reason)
-    page.publish_button.setToolTip(net_reason or reason)
-    if placed:
+    publish_reason = net_reason or reason or ("" if filled else "Сначала заполните план.")
+    page.publish_button.setEnabled(local and not publish_reason)
+    page.publish_button.setToolTip(publish_reason)
+    if historical:
+        key, stage, title, action, detail, done = None, 0, "Исторический план", "", reason, set()
+    elif placed:
         key, stage, title, action, detail, done = "next", 3, "План размещён в ГИС", "К фиксации", "Следующий этап — фактические показатели по месяцам.", {0, 1, 2, 3}
     elif not filled and not plan.gis_last_sync_at and not saved and not page.repository.get_setting(f"ui.remote_probe.plan.{plan.id}"):
         key, stage, title, action, detail, done = "load", 0, "План за этот год не загружен", "Загрузить план года", "Проверьте план в ГИС или подготовьте новый локальный план.", set()
@@ -450,7 +491,12 @@ def refresh_planning(page):
         key, stage, title, action, detail, done = "fill", 1, "Заполните план на год", "Автораспределить", "Распределите количество из перечня по месяцам или введите его в таблице.", {0}
     else:
         key, stage, title, action, detail, done = "publish", 2, "Проверьте распределение по месяцам", ("Обновить план в ГИС" if plan.gis_work_plan_guid else "Разместить план"), "План сохранён на компьютере. При размещении текущие значения заменят план этого года в ГИС.", {0, 1}
-    blocking = (net_reason or reason) if key == "publish" else net_reason if key == "load" else ""
+    blocking = publish_reason if key == "publish" else load_reason if key == "load" else ""
+    if historical:
+        blocking = reason
+    if key == "fill" and not distributable:
+        key, action = None, ""
+        detail = "Для распределения нужно целое количество работ в перечне. Заполните план вручную."
     if locked:
         blocking = "Дождитесь завершения текущей операции."
     page.workflow.show_step(stage, title, detail, key, action, reason=blocking, done=done)
