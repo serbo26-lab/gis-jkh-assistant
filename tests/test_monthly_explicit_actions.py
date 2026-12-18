@@ -176,10 +176,18 @@ def test_period_save_available_while_displayed_month_is_empty(pages):
 def test_quality_act_choices_explain_violation_and_upload(pages, monkeypatch):
     page = pages.quality
     explanation = page.acts_explanation.text()
-    assert "Для нарушения качества добавьте готовый документ" in explanation
-    assert "укажите число дней нарушения" in explanation
-    assert "оставьте поля перерасчёта пустыми" in explanation
-    assert "Проект можно сохранить без актов; для размещения нужны акты" in explanation
+    assert "Загрузить свои акты" in explanation
+    assert "Акт нарушения качества" in explanation
+    assert "укажите плату за месяц и число дней нарушения" in explanation
+    assert "Поля перерасчёта оставьте пустыми" in explanation
+    assert "Проект можно сохранить без актов" in explanation
+    assert "Для размещения приложите акты к работам" in explanation
+    page.acts_help_button.click()
+    assert not page.acts_explanation.isHidden()
+    assert page.acts_help_button.text() == "Скрыть пояснение"
+    page.acts_help_button.click()
+    assert page.acts_explanation.isHidden()
+    assert page.acts_help_button.text() == "Об актах"
     calls = []
     monkeypatch.setattr(page, "_open_month_acts", lambda **kwargs: calls.append(kwargs))
     page.upload_acts_button.click()

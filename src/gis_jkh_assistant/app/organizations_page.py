@@ -123,8 +123,8 @@ class OrganizationsPage(QWidget):
         self.basic.setEnabled(available)
         self.delete_org_button.setEnabled(available)
         if self._current_organization_id:
-            self.workflow.show_step(2, "Проверьте реквизиты УО и перейдите к домам",
-                "Руководители и параметры подписи ниже используются при подготовке актов. Их можно заполнить позже.",
+            self.workflow.show_step(2, "Проверьте реквизиты УО",
+                "Сверьте название, ОГРН и КПП. Сведения о руководителе и подпись понадобятся при подготовке актов.",
                 "next", "Перейти к домам", reason="Дождитесь завершения операции." if busy else "")
         else:
             from_gis = not reason

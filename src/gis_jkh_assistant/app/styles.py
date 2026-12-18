@@ -112,7 +112,8 @@ QToolButton#SpinPlusButton, QToolButton#SpinMinusButton {
 }
 QPushButton, QToolButton { background: @elevated_surface; border: 2px solid @border; border-radius: 4px; padding: 2px 8px; min-height: 20px; }
 QPushButton:focus, QToolButton:focus { border-color: @accent; }
-QPushButton#DisclosureButton { border-color: transparent; background: transparent; color: @muted_text; font-size: 9pt; }
+QPushButton#DisclosureButton { border-color: transparent; background: transparent; color: @accent; font-size: 9pt; }
+QPushButton#DisclosureButton:hover, QPushButton#DisclosureButton:checked { background: @selection; color: @selection_text; }
 QPushButton#DisclosureButton:focus { border-color: @accent; }
 QPushButton:hover, QToolButton:hover { background: @selection; border-color: @accent; }
 QPushButton:pressed { background: @readonly; }

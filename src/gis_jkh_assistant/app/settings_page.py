@@ -12,7 +12,7 @@ from gis_jkh_assistant.database import Repository
 
 from .page_layouts import page_root
 from .error_messages import error_text
-from .workflow_widgets import SectionCard
+from .workflow_widgets import HelpToggle, SectionCard
 from .icons import set_button_icon, set_label_icon
 
 _SHARED_CONTEXT_KEY = "ui.shared_context_enabled"
@@ -134,16 +134,12 @@ class SettingsPage(QWidget):
         explanation.setObjectName("Muted")
         explanation.setWordWrap(True)
         connection.body.addWidget(explanation)
-        self.recover_connection_button = QPushButton("Как восстановить подключение…")
-        self.recover_connection_button.setCheckable(True)
-        self.recover_connection_button.setAccessibleDescription(
-            "Показать, как проверить помощник и восстановить связь с браузером."
-        )
         self.recovery_steps = QLabel(_CONNECTION_RECOVERY_STEPS)
         self.recovery_steps.setObjectName("Muted")
         self.recovery_steps.setWordWrap(True)
-        self.recovery_steps.hide()
-        self.recover_connection_button.toggled.connect(self.recovery_steps.setVisible)
+        self.recover_connection_button = HelpToggle(
+            self.recovery_steps, "Как восстановить подключение…", "Скрыть инструкцию", "инструкцию по восстановлению связи",
+        )
         connection.body.addWidget(self.recover_connection_button)
         connection.body.addWidget(self.recovery_steps)
 
@@ -264,13 +260,13 @@ class SettingsPage(QWidget):
         )
         session_problem = helper_connected and gis_page_ready and session_renewal_failed
         if session_problem:
-            self.recover_connection_button.setText("Как проверить сессию ГИС ЖКХ…")
+            self.recover_connection_button.set_show_text("Как проверить сессию ГИС ЖКХ…")
             self.recovery_steps.setText(
                 SESSION_CONNECTION_GUIDANCE
                 + "\nЛокальная работа доступна. Повторная установка помощника не нужна."
             )
         else:
-            self.recover_connection_button.setText(
+            self.recover_connection_button.set_show_text(
                 "Как открыть вкладку ГИС ЖКХ…" if helper_connected and not gis_page_ready
                 else "Как восстановить подключение…"
             )

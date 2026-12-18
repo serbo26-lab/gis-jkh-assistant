@@ -439,6 +439,43 @@ def style_danger_button(button: QPushButton) -> QPushButton:
     return button
 
 
+class HelpToggle(QPushButton):
+    """The same checked state controls the label, indicator and help content."""
+
+    def __init__(self, panel, show, hide, topic, *, chevron=True):
+        super().__init__()
+        self._show_text = show
+        self._hide_text = hide
+        self._topic = topic
+        self._chevron = chevron
+        self.setCheckable(True)
+        self.toggled.connect(self._update_label)
+        self.toggled.connect(panel.setVisible)
+        self._update_label(False)
+        panel.hide()
+
+    def set_show_text(self, text):
+        if self._show_text != text:
+            self._show_text = text
+            self._update_label(self.isChecked())
+            self.updateGeometry()
+
+    def _update_label(self, expanded):
+        self.setText(self._hide_text if expanded else self._show_text)
+        description = f"{'Скрыть' if expanded else 'Показать'} {self._topic}"
+        self.setToolTip(description)
+        self.setAccessibleDescription(description)
+        if self._chevron:
+            set_button_icon(self, "chevron_up" if expanded else "chevron_down", "accent", size=16)
+
+    def sizeHint(self):  # noqa: N802 - Qt API
+        # Keep the click target and the adjacent action in place when toggled.
+        size = super().sizeHint()
+        width = self.fontMetrics().horizontalAdvance
+        size.setWidth(size.width() + max(width(self._show_text), width(self._hide_text)) - width(self.text()))
+        return size
+
+
 class WorkflowPanel(QFrame):
     """Lifecycle plus one recommended action, with an inline blocking reason."""
     navigateRequested = Signal(int)
@@ -447,7 +484,6 @@ class WorkflowPanel(QFrame):
         super().__init__(parent)
         self.setObjectName("WorkflowPanel")
         self._key: str | None = None
-        self._compact = True
         self.guidance_enabled = True
         self._recommendation_visible = True
         self.commands: dict[str, QPushButton | Callable] = {}
@@ -476,7 +512,6 @@ class WorkflowPanel(QFrame):
             self.steps.append(label)
             self.step_widgets.append(step)
             self.step_icons.append(status_icon)
-        self.body.addLayout(step_row)
         row = QHBoxLayout()
         self.action_row = row
         row.setSpacing(12)
@@ -487,11 +522,7 @@ class WorkflowPanel(QFrame):
         self.title = QLabel()
         self.title.setObjectName("SectionTitle")
         self.title.setWordWrap(True)
-        self.detail = QLabel()
-        self.detail.setObjectName("Muted")
-        self.detail.setWordWrap(True)
         text.addWidget(self.title)
-        text.addWidget(self.detail)
         row.addWidget(self._summary_widget, 1)
         self.primary = QPushButton()
         self.primary.setObjectName("PrimaryButton")
@@ -499,21 +530,35 @@ class WorkflowPanel(QFrame):
         self.primary.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.primary.clicked.connect(self._execute)
         row.addWidget(self.primary)
-        self.help_button = QPushButton("Подробнее")
-        self.help_button.setCheckable(True)
+        self.help_panel = QWidget(self)
+        self.help_button = HelpToggle(self.help_panel, "Подробнее", "Скрыть", "пояснение и этапы работы")
         self.help_button.setObjectName("DisclosureButton")
-        self.help_button.toggled.connect(self._show_help)
         row.addWidget(self.help_button)
         self.body.addLayout(row)
         self.reason = QLabel()
         self.reason.setObjectName("BlockingReason")
         self.reason.setWordWrap(True)
         self.body.addWidget(self.reason)
+
+        # The height guard uses the actual line wraps, unlike QLabel.sizeHint().
+        self.help_panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+        content = QVBoxLayout(self.help_panel)
+        content.setContentsMargins(0, 0, 0, 0)
+        content.setSpacing(4)
+        self.detail = QLabel()
+        for label in (self.title, self.detail, self.reason):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+        self.detail.setWordWrap(True)
+        self.detail.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        content.addWidget(self.detail)
+        content.addLayout(step_row)
+        self.body.addWidget(self.help_panel)
         self._text_metrics_timer = QTimer(self)
         self._text_metrics_timer.setSingleShot(True)
         self._text_metrics_timer.timeout.connect(self._fit_text_metrics)
         self.height_guard = ContentHeightGuard(self)
-        self.set_compact(True)
+        self.help_button.toggled.connect(self.height_guard.fit)
+        self.help_button.toggled.connect(self._queue_text_metrics)
 
     def set_guidance_enabled(self, enabled: bool) -> None:
         """Hide guidance, including its button when hosted outside this frame."""
@@ -526,17 +571,12 @@ class WorkflowPanel(QFrame):
         self._recommendation_visible = bool(visible)
         self.setVisible(self.guidance_enabled and self._recommendation_visible)
 
-    def _show_help(self, expanded):
-        for step in self.step_widgets:
-            step.setVisible(expanded)
-        self.detail.setVisible(expanded)
-        self._queue_text_metrics()
-
     def _queue_text_metrics(self):
         if hasattr(self, "_text_metrics_timer") and not self._text_metrics_timer.isActive():
             self._text_metrics_timer.start(0)
 
     def _fit_text_metrics(self):
+        self._fit_action_row()
         for label in (self.title, self.detail, self.reason):
             if label.isVisible() and label.width() > 0:
                 required = max(label.fontMetrics().height(), label.heightForWidth(label.width()))
@@ -544,35 +584,8 @@ class WorkflowPanel(QFrame):
                     label.setMinimumHeight(required)
         self.height_guard.queue()
 
-    def place_help_below_actions(self) -> None:
-        """Put expanded guidance on its own full-width row for dense monthly pages.
-
-        The command row must not share a narrow text column with the expanded
-        explanation. The existing labels, signals and next-step behavior remain
-        unchanged; other pages retain their original compact summary.
-        """
-        if hasattr(self, "help_panel"):
-            return
-        self.help_panel = QWidget(self)
-        content = QVBoxLayout(self.help_panel)
-        content.setContentsMargins(0, 0, 0, 0)
-        content.setSpacing(4)
-        for label in (self.title, self.detail):
-            label.setParent(self.help_panel)
-            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            content.addWidget(label)
-        self._summary_widget.hide()
-        self.body.insertWidget(self.body.indexOf(self.reason), self.help_panel)
-        self.help_panel.setVisible(self.help_button.isChecked())
-        self.help_button.toggled.connect(self.help_panel.setVisible)
-
     def register(self, key: str, command) -> None:
         self.commands[key] = command
-
-    def set_compact(self, compact):
-        self._compact = True
-        self._show_help(self.help_button.isChecked())
-        self.action_row.setDirection(QBoxLayout.Direction.LeftToRight)
 
     def show_step(self, active: int, title: str, detail: str, key: str | None,
                   text: str, *, reason: str = "", completed: bool = False,
@@ -583,16 +596,20 @@ class WorkflowPanel(QFrame):
             state = "done" if is_done else "current" if index == active else "next"
             label.setProperty("stage", state)
             prefix = "" if state == "done" else f"{index + 1}. "
-            label.setText(f"{prefix}{label.property('stepTitle')}")
+            caption = label.property("stepTitle")
+            if state == "current" and key == "load":
+                caption = "Загрузить из ГИС"
+            label.setText(f"{prefix}{caption}")
             status_icon = self.step_icons[index]
             set_label_icon(status_icon, "check")
             status_icon.setVisible(state == "done")
             repolish(label)
         self.title.setText(title)
         self.detail.setText(detail)
+        self.detail.setVisible(bool(detail) and detail != reason)
         self.primary.setText(text)
-        self.primary.setVisible(bool(text) and key not in getattr(self, "direct_keys", set()))
         command = self.commands.get(key)
+        self.primary.setVisible(command is not None and bool(text) and key not in getattr(self, "direct_keys", set()))
         for alternate in self.commands.values():
             if isinstance(alternate, QPushButton) and alternate.property("workflowAlternate") and not hasattr(self, "direct_keys"):
                 alternate.setVisible(alternate is not command)
@@ -612,22 +629,21 @@ class WorkflowPanel(QFrame):
         self.reason.setVisible(bool(reason))
         self._queue_text_metrics()
 
-    def resizeEvent(self, event):  # noqa: N802 - Qt API
+    def _fit_action_row(self):
         primary_width = 0 if self.primary.isHidden() else self.primary.minimumSizeHint().width()
         needed = self.title.minimumSizeHint().width() + primary_width + self.help_button.minimumSizeHint().width() + 2 * self.action_row.spacing() + 16
-        if hasattr(self, "compact_scope") and not self.compact_scope.isHidden():
-            needed = (self.compact_scope.minimumSizeHint().width() + self.primary.minimumSizeHint().width()
-                      + self.help_button.minimumSizeHint().width() + 3 * self.action_row.spacing() + 16)
-        direction = (QBoxLayout.Direction.TopToBottom if event.size().width() < needed
+        direction = (QBoxLayout.Direction.TopToBottom if self.contentsRect().width() < needed
                      else QBoxLayout.Direction.LeftToRight)
         if self.action_row.direction() != direction:
             self.action_row.setDirection(direction)
+
+    def resizeEvent(self, event):  # noqa: N802 - Qt API
         super().resizeEvent(event)
         self._queue_text_metrics()
 
     def changeEvent(self, event):  # noqa: N802 - Qt API
         if event.type() == QEvent.Type.FontChange and hasattr(self, "primary"):
-            self.primary.setMinimumWidth(max(160, self.primary.sizeHint().width()))
+            self._queue_text_metrics()
         super().changeEvent(event)
 
     def _execute(self) -> None:

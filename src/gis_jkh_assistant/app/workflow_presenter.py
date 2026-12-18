@@ -326,18 +326,25 @@ def refresh_monthly(page, kind: str):
             page.scope_switcher.set_scope("month")
         page.workflow.register("missing", open_missing)
         key, action = "missing", f"Открыть {MONTHS[target_month - 1]}"
-        detail = (f"Пустых месяцев: {len(empty_months)}. Откройте один месяц для дозаполнения. "
-                  "Заполнение всего периода заменяет данные и в уже заполненных месяцах.")
+        detail = (f"Пустых месяцев: {len(empty_months)}. Откройте пропущенный месяц и заполните таблицу. "
+                  "При заполнении периода уже введённые данные могут измениться.")
     if not quality and key == "fill" and work_list:
         if not any(s.month in sources for s in states):
-            key, stage, title, action, detail, done = "plan", 0, "Сначала заполните план", "К планированию", "В выбранном периоде нет заполненного плана. Заполните его в «Планировании» или внесите факт вручную.", frozenset()
+            key, stage, title, action, detail, done = "plan", 0, "Нет плановых показателей", "К планированию", "Заполните план в разделе «Планирование». Если плана нет, фактические показатели можно внести вручную.", frozenset()
             page.workflow.register("plan", lambda: page.workflow.navigateRequested.emit(2))
     if has_context and any(state.month in unloaded for state in states) and not filled and not retry_here:
         page.workflow.register("load", page._load_scope_from_gis)
-        key, title, action, detail, stage, done = "load", "Данные из ГИС ещё не загружены", "Загрузить из ГИС", "Таблица ещё не загружена из ГИС. Там уже могут быть размещённые сведения: загрузите их перед заполнением.", 0, frozenset()
+        key, title, stage, done = "load", "Проверьте, есть ли данные в ГИС", 0, frozenset()
+        action = (page.load_period_button if page._scope_is_period() else load).text()
+        detail = (
+            "Можно работать локально. Когда связь восстановится, проверьте, есть ли данные в ГИС."
+            if net_reason else
+            f"Нажмите «{action}». Если в ГИС ещё нет сведений, заполните таблицу в программе."
+        )
         reason = load_reason
     if quality and key == "acts":
-        action = "Акты…"
+        action = page.month_acts_button.text()
+        detail = f"{detail} Откройте «{action.rstrip('…')}» и проверьте документы по работам."
     if key in {"save", "publish"}:
         reason = net_reason or ids_reason or (publish_reason if key == "publish" else "")
     if locked:
@@ -357,8 +364,17 @@ def refresh_monthly(page, kind: str):
         month_command, period_command = recommended_commands[key]
         target = getattr(page, period_command if page._scope_is_period() else month_command)
         action = target.text()
+        if target.isEnabled():
+            detail = f"{detail} Нажмите «{action}»."
         if not target.isEnabled() and not reason:
             reason = target.toolTip() or "Нет доступных данных для выбранного действия."
+    if has_context and not retry_here:
+        if page._scope_is_period():
+            scope_label = f"Период {states[0].month:02d}–{states[-1].month:02d}.{year}" if states else ""
+        else:
+            scope_label = f"{MONTHS[page._current_month - 1]} {year}"
+        if scope_label:
+            title = f"{scope_label} · {title}"
     page.workflow.show_step(stage, title, detail, key, action, reason=reason, done=set(done))
     refresh_commands(page, active)
     if quality and hasattr(page, "current_commands_label"):
@@ -482,18 +498,23 @@ def refresh_planning(page):
     page.publish_button.setEnabled(local and not publish_reason)
     page.publish_button.setToolTip(publish_reason)
     if historical:
-        key, stage, title, action, detail, done = None, 0, "Исторический план", "", reason, set()
+        key, stage, title, action, detail, done = None, 0, "Исторический план", "", "Загрузите план из ГИС, чтобы сверить его с сохранёнными данными.", set()
     elif placed:
         key, stage, title, action, detail, done = "next", 3, "План размещён в ГИС", "К фиксации", "Следующий этап — фактические показатели по месяцам.", {0, 1, 2, 3}
     elif not filled and not plan.gis_last_sync_at and not saved and not page.repository.get_setting(f"ui.remote_probe.plan.{plan.id}"):
-        key, stage, title, action, detail, done = "load", 0, "План за этот год не загружен", "Загрузить план года", "Проверьте план в ГИС или подготовьте новый локальный план.", set()
+        key, stage, title, action, detail, done = "load", 0, "План за этот год не загружен", "Загрузить план года", "Нажмите «Загрузить план года из ГИС». Если плана ещё нет, заполните таблицу вручную или нажмите «Автораспределить».", set()
     elif not filled:
-        key, stage, title, action, detail, done = "fill", 1, "Заполните план на год", "Автораспределить", "Распределите количество из перечня по месяцам или введите его в таблице.", {0}
+        key, stage, title, action, detail, done = "fill", 1, "Заполните план на год", "Автораспределить", "Нажмите «Автораспределить» или укажите количество работ в ячейках нужных месяцев.", {0}
     else:
-        key, stage, title, action, detail, done = "publish", 2, "Проверьте распределение по месяцам", ("Обновить план в ГИС" if plan.gis_work_plan_guid else "Разместить план"), "План сохранён на компьютере. При размещении текущие значения заменят план этого года в ГИС.", {0, 1}
+        key, stage, title, action, detail, done = "publish", 2, "Проверьте распределение по месяцам", ("Обновить план в ГИС" if plan.gis_work_plan_guid else "Разместить план"), "Сверьте количество работ с перечнем и проверьте даты. Кнопка «Разместить план года» заменит данные за этот год в ГИС.", {0, 1}
     blocking = publish_reason if key == "publish" else load_reason if key == "load" else ""
     if historical:
         blocking = reason
+    if key == "load":
+        if load_reason:
+            detail = "План можно заполнить локально. Прежде чем отправлять его в ГИС, проверьте, есть ли там план за этот год."
+        elif not distributable:
+            detail = "Нажмите «Загрузить план года из ГИС». Если плана ещё нет, заполните таблицу вручную."
     if key == "fill" and not distributable:
         key, action = None, ""
         detail = "Для распределения нужно целое количество работ в перечне. Заполните план вручную."

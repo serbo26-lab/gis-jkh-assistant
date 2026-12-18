@@ -12,7 +12,7 @@ from .widgets import SafeComboBox, ScopeSwitcher
 from .action_layout import ActionFlowLayout
 from .icons import set_action_icon, set_button_icon
 from .workflow_widgets import (
-    ActionMenuButton, CommandGroup, ContextBar, OperationStatus, PageHeader, SectionCard, WorkflowPanel,
+    ActionMenuButton, CommandGroup, ContextBar, HelpToggle, OperationStatus, PageHeader, SectionCard, WorkflowPanel,
     WorkspaceCard, WorkspaceSplitter,
 )
 
@@ -335,7 +335,7 @@ def _command_row(title, *buttons):
 def build_planning(page, table_class):
     root = page_root(page, "Планирование", "Размещённый перечень → план на год → ГИС ЖКХ")
     root.addWidget(context_for(page))
-    page.workflow = WorkflowPanel(("Перечень размещён", "Заполнить план", "Проверить", "Разместить"))
+    page.workflow = WorkflowPanel(("Выбрать перечень", "Заполнить план", "Проверить", "Разместить"))
     root.addWidget(page.workflow)
     command(page, "distribute_button", "Автораспределить", page._distribute)
     command(page, "clear_button", "Очистить план за год", page._clear_year)
@@ -456,7 +456,7 @@ def build_monthly(page, kind: str):
     page.month_details_button.hide()
     page.month_details_button.toggled.connect(months.setVisible)
     root.addWidget(months)
-    steps = ("Сформировать", "Акты", "Проект в ГИС", "Разместить") if quality else ("План готов", "Заполнить факт", "Проверить", "Разместить")
+    steps = ("Сформировать", "Акты", "Проект в ГИС", "Разместить") if quality else ("Выбрать период", "Заполнить факт", "Проверить", "Разместить")
     page.workflow = WorkflowPanel(steps)
     root.addWidget(page.workflow)
     scope = QHBoxLayout()
@@ -474,28 +474,21 @@ def build_monthly(page, kind: str):
         scope.addWidget(page.scope_hint)
     page.scope_row = QWidget()
     page.scope_row.setLayout(scope)
-    page.workflow.action_row.insertWidget(0, page.scope_row)
-    page.workflow.compact_scope = page.scope_row
-    if quality:
-        page.workflow.place_help_below_actions()
-        page.workflow.body.setContentsMargins(8, 2, 8, 2)
-        page.workflow.body.setSpacing(2)
-    page.workflow.title.hide()
-    page.workflow.help_button.toggled.connect(page.workflow.title.setVisible)
+    page.scope_row.setParent(page.workflow)
+    page.scope_row.hide()
     if quality:
         # Show the table month separately from the period-wide action targets.
         # Place the summary below command controls, not between their buttons.
         page.action_scope_hint = QLabel()
         page.action_scope_hint.setObjectName("Muted")
         page.action_scope_hint.setWordWrap(True)
-        page.action_months_button = QPushButton("Показать состав месяцев…")
-        page.action_months_button.setCheckable(True)
-        page.action_months_button.setVisible(False)
         page.action_months_detail = QLabel()
         page.action_months_detail.setObjectName("Muted")
         page.action_months_detail.setWordWrap(True)
-        page.action_months_detail.setVisible(False)
-        page.action_months_button.toggled.connect(page.action_months_detail.setVisible)
+        page.action_months_button = HelpToggle(
+            page.action_months_detail, "Показать месяцы", "Скрыть месяцы", "месяцы для отправки",
+        )
+        page.action_months_button.hide()
         action_summary = QVBoxLayout()
         action_summary.setContentsMargins(0, 0, 0, 0)
         summary_row = QHBoxLayout()
@@ -546,18 +539,10 @@ def build_monthly(page, kind: str):
     page.scope_switcher.scopeChanged.connect(page._scope_changed)
     page.table.itemChanged.connect(page._table_item_changed)
     page._refresh_gis_buttons()
-    # Month/period commands are explicit; the old recommendation switch remains
-    # available to controller compatibility, not as a second scope selector.
-    page.scope_row.hide()
-    page.workflow.title.show()
-    page.workflow.help_button.toggled.disconnect(page.workflow.title.setVisible)
     page.workflow.direct_keys = {"fill", "form", "acts", "review_acts", "save", "publish", "load"}
     page.workflow.register("load", page.load_gis_button if quality else page.load_month_button)
     if quality:
         page.workflow.register("acts", page.month_acts_button)
-        page.workflow.title.setParent(page.workflow._summary_widget)
-        page.workflow._summary_widget.layout().insertWidget(0, page.workflow.title)
-        page.workflow._summary_widget.show()
         page.scope_hint.hide()
         page.action_scope_hint.hide()
     from .work_list_selector import install_selector
@@ -692,18 +677,21 @@ def _quality_data(page, root):
     page.month_acts_summary = QLabel("Акты месяца: —")
     page.month_acts_summary.setObjectName("Muted")
     page.month_acts_summary.setWordWrap(True)
-    page.acts_help_button = help_button = QPushButton("Об актах…")
-    set_button_icon(help_button, "act")
-    help_button.setProperty("compactCommand", True)
-    help_button.setToolTip("Акты и перерасчёт: правила подготовки документов")
-    help_button.setCheckable(True)
     page.acts_explanation = QLabel(
-        'Для акта выполненных работ оставьте поля перерасчёта пустыми. Автоакт создаётся по фактическим показателям. PDF можно подготовить вручную в окне «Акты». Там же выберите работы, к которым относится документ.\nДля нарушения качества добавьте готовый документ с типом «Акт нарушения качества». Отметьте работу в оценке и укажите число дней нарушения. Проект можно сохранить без актов; для размещения нужны акты.'
+        "Акт выполненных работ. Для автоакта заполните фактические показатели. "
+        "Состав работ можно выбрать в окне «Акты месяца». Поля перерасчёта оставьте пустыми.\n"
+        "Акт нарушения качества. Отметьте работу в столбце «В оценку». Нажмите «Загрузить свои акты», "
+        "выберите тип «Акт нарушения качества» и привяжите документ к работе. "
+        "Затем укажите плату за месяц и число дней нарушения.\n"
+        "Проект можно сохранить без актов. Для размещения приложите акты к работам."
     )
     page.acts_explanation.setWordWrap(True)
     page.acts_explanation.setObjectName("Muted")
-    page.acts_explanation.hide()
-    help_button.toggled.connect(page.acts_explanation.setVisible)
+    page.acts_help_button = help_button = HelpToggle(
+        page.acts_explanation, "Об актах", "Скрыть пояснение", "пояснение об актах и перерасчёте", chevron=False,
+    )
+    set_button_icon(help_button, "act")
+    help_button.setProperty("compactCommand", True)
     footer = ActionFlowLayout()
     page.month_status.setProperty("flowFullText", True)
     page.month_acts_summary.setProperty("flowFullText", True)
@@ -795,7 +783,6 @@ def _monthly_data_menu(page, *, direct_month_fill=False):
 
 def compact_monthly(page, compact):
     page.context_card.set_compact(False)
-    page.workflow.set_compact(True)
     page.scope_row.hide()
     page.months_card.show()
     page._dense_monthly = compact
