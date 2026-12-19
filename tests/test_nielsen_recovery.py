@@ -153,7 +153,7 @@ def test_photo_cancel_and_missing_file_preserve_existing_attachment(desktop, mon
     dialog = FixationPhotoDialog(desktop.repository, fixation_item_id=item.id, work_name=item.work_name, parent=page)
     assert item.work_name in dialog.context_label.text()
     assert page.house_combo.currentText() in dialog.context_label.text()
-    assert page.month_combo.currentText() in dialog.context_label.text()
+    assert "Январь" in dialog.context_label.text()
     dialog.list.setCurrentRow(0)
     questions, warnings = [], []
     monkeypatch.setattr(QMessageBox, "question", lambda *a: questions.append(a) or QMessageBox.StandardButton.No)
@@ -212,7 +212,7 @@ def test_fixed_scope_menu_names_actual_targets_without_changing_view(desktop):
         page._select_month(9)
         page.scope_switcher.set_scope("period")
         page._refresh_gis_buttons()
-        assert page.month_combo.currentData() == 9
+        assert page._current_month == 9 and page.month_buttons[9].isChecked()
         assert "Сентябрь 2026" in page.month_actions.menu_model.title()
         assert "2026 года — 01–12 (12)" in page.period_actions.menu_model.title()
         assert page.data_actions.submenus == [page.month_actions, page.period_actions]

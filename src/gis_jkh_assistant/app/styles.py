@@ -84,6 +84,9 @@ QLabel#SaveStatus[saveError="true"] { color: @danger; }
 QLabel#HelperStatus[tone="success"] { color: @success; }
 QLabel#HelperStatus[tone="danger"] { color: @danger; }
 QLabel#HelperStatus[tone="neutral"] { color: @muted_text; }
+QLabel[dataTone="success"]#Muted, QLabel[dataTone="success"]#ToolbarGroupLabel { color: @success; }
+QLabel[dataTone="warning"]#Muted, QLabel[dataTone="warning"]#ToolbarGroupLabel { color: @warning; }
+QLabel[dataTone="danger"]#Muted, QLabel[dataTone="danger"]#ToolbarGroupLabel { color: @danger; }
 QLabel#BlockingReason { color: @warning; font-size: 9pt; }
 QLabel#WorkflowStep { color: @muted_text; padding: 5px 7px; border-radius: 5px; font-size: 9pt; }
 QLabel#WorkflowStep[stage="current"] { background: @selection; color: @selection_text; font-weight: 600; }
@@ -112,10 +115,14 @@ QToolButton#SpinPlusButton, QToolButton#SpinMinusButton {
 }
 QPushButton, QToolButton { background: @elevated_surface; border: 2px solid @border; border-radius: 4px; padding: 2px 8px; min-height: 20px; }
 QPushButton:focus, QToolButton:focus { border-color: @accent; }
-QPushButton#DisclosureButton { border-color: transparent; background: transparent; color: @muted_text; font-size: 9pt; }
+QPushButton#DisclosureButton { border-color: transparent; background: transparent; color: @accent; font-size: 9pt; }
+QPushButton#DisclosureButton:hover, QPushButton#DisclosureButton:checked { background: @selection; color: @selection_text; }
 QPushButton#DisclosureButton:focus { border-color: @accent; }
 QPushButton:hover, QToolButton:hover { background: @selection; border-color: @accent; }
 QPushButton:pressed { background: @readonly; }
+QPushButton[recommended="true"]:enabled { background: @selection; color: @selection_text; border-color: @accent; }
+QPushButton[recommended="true"]:enabled:hover { border-color: @accent_hover; background: @elevated_surface; color: @text; }
+QPushButton[recommended="true"]:enabled:focus { border-color: @text; }
 QPushButton#PrimaryButton { color: @on_accent; background: @accent; border-color: @accent; font-weight: 600; padding: 2px 10px; }
 QPushButton#PrimaryButton:focus { border-color: @text; }
 QPushButton#PrimaryButton:hover { background: @accent_hover; }

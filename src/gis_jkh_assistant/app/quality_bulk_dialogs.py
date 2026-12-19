@@ -452,6 +452,7 @@ class QualityMonthActsDialog(QDialog):
         add = QPushButton("Добавить готовый акт")
         generate = QPushButton("Сформировать PDF с проверкой данных")
         self.generate_button = generate
+        self._preparing_units = False
         self.preparation_hint = QLabel()
         self.preparation_hint.setWordWrap(True)
         self.preparation_hint.hide()
@@ -500,7 +501,13 @@ class QualityMonthActsDialog(QDialog):
         self.save_copy_button.setEnabled(bool(act and act.content))
         self.save_copy_button.setToolTip(act.file_name if act else "Сначала выберите акт")
         self.empty_hint.setVisible(self.list.count() == 0)
-        count = sum(item.included for item in self._items())
+        items = self._items()
+        count = sum(item.included for item in items)
+        self.selection_buttons[1].setEnabled(act is not None and count > 0)
+        self.generate_button.setEnabled(not self._preparing_units and any(
+            item.included and all(a.generated for a in self.store.list_acts(item.id))
+            for item in items
+        ))
         self.selection_buttons[1].setText(f"Применить к {count} включённым работам")
 
     def _items(self) -> list[QualityAssessmentItem]:
@@ -594,13 +601,17 @@ class QualityMonthActsDialog(QDialog):
         prepare = getattr(page, "_sync_work_units_for_act", None)
         if not units_ready and prepare is not None:
             if prepare(lambda: self._generate(units_ready=True) if self.isVisible() else None):
+                self._preparing_units = True
                 self.generate_button.setEnabled(False)
                 self.preparation_hint.setText("Уточняются единицы измерения… Можно закрыть окно: PDF не будет сформирован после закрытия.")
                 self.preparation_hint.show()
                 worker = page._integration_worker
                 if worker is not None:
                     def finished():
-                        self.generate_button.setEnabled(True)
+                        self._preparing_units = False
+                        if not self.isVisible():
+                            return
+                        self._update_actions()
                         self.preparation_hint.setText(page.operation_status.label.text())
                     worker.finished.connect(finished)
                 return

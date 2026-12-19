@@ -264,6 +264,8 @@ def test_new_project_copies_tariff_without_changing_it_and_does_not_select_basis
     assert row["document"]["amount"] == "15.12"
     assert not page.approve_button.isEnabled()
     assert page.protocol_button.isEnabled()
+    assert not page.save_button.isEnabled()
+    assert "протокол" in page.save_button.toolTip().lower()
     assert not any("скан" in button.text().lower() for button in page.findChildren(management_fees_page.QPushButton))
     page.store.save_local(desktop.house.id, dict(DOCUMENT, start="2027-01-01", end="2027-12-31"))
     page._refresh_table(row["id"])
@@ -316,6 +318,16 @@ def test_send_persists_uncertainty_and_readback_enables_placement(desktop, monke
     workflows._settle(desktop.app)
     assert page.store.get(record_id)["remote"]["status"] == "APPROVED"
     assert not page.amount_edit.isEnabled()
+
+
+def test_missing_protocols_offer_refresh_before_selection(desktop, monkeypatch):
+    page = fee_page(desktop, monkeypatch)
+    record_id = page.store.save_local(desktop.house.id, dict(DOCUMENT, protocol=None))
+    page.store.save_context(desktop.house.id, dict(page.store.context(desktop.house.id), protocols=[]))
+    page._refresh_table(record_id)
+    assert not page.protocol_button.isEnabled()
+    assert page.refresh_protocols_button.isEnabled()
+    assert page.refresh_protocols_button.text() in page.protocol_button.toolTip()
 
 
 def test_protocol_dialog_requires_explicit_selection(desktop, monkeypatch):

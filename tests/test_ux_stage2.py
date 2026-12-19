@@ -95,6 +95,30 @@ def test_plan_dates_dialog_names_work_and_month_without_changing_dates(desktop):
         dialog.deleteLater()
 
 
+def test_plan_dates_actions_follow_selection_and_duplicates(desktop):
+    dialog = MonthDatesDialog(year=2026, month=2, dates=[], work_name="Услуга", parent=desktop.window)
+    try:
+        assert not dialog.remove_button.isEnabled()
+        assert not dialog.clear_button.isEnabled()
+        dialog.add_button.click()
+        assert dialog.dates() == ["2026-02-01"]
+        assert not dialog.add_button.isEnabled()
+        assert dialog.clear_button.isEnabled()
+        dialog.dates_list.setCurrentRow(0)
+        assert dialog.remove_button.isEnabled()
+        dialog.remove_button.click()
+        assert not dialog.dates()
+        assert dialog.add_button.isEnabled()
+        assert not dialog.remove_button.isEnabled()
+        dialog.add_button.click()
+        dialog.clear_button.click()
+        assert not dialog.clear_button.isEnabled()
+        assert dialog.add_button.isEnabled()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
 def test_act_work_selection_shows_document_and_updates_count(desktop):
     items = [SimpleNamespace(id="a", work_name="Услуга A", included=True),
              SimpleNamespace(id="b", work_name="Услуга B", included=False)]

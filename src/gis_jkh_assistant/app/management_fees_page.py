@@ -47,6 +47,7 @@ class ManagementFeesPage(QWidget):
         self._record_id = None
         self._house_id = None
         self._dirty = False
+        self._has_protocols = False
         self._loading = False
         self._integration_busy = False
         self._workflow_busy = False
@@ -60,7 +61,7 @@ class ManagementFeesPage(QWidget):
         self.page_layout = QVBoxLayout(self.page_content)
         body = self.page_layout
         body.setContentsMargins(12, 10, 12, 10)
-        body.setSpacing(6)
+        body.setSpacing(4)
         title = QLabel("Информация о размере платы")
         title.setObjectName("Title")
         body.addWidget(title)
@@ -73,7 +74,7 @@ class ManagementFeesPage(QWidget):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             context.addWidget(combo, 1)
         body.addLayout(context)
-        self.import_group = CommandGroup("Импорт из ГИС ЖКХ — выбранный дом")
+        self.import_group = CommandGroup("Импорт из ГИС ЖКХ — выбранный дом", inline=True)
         self.load_button = QPushButton("Загрузить размер платы дома из ГИС")
         self.new_button = QPushButton("Новый проект из тарифа…")
         self.delete_button = QPushButton("Удалить локальный проект…")
@@ -90,10 +91,10 @@ class ManagementFeesPage(QWidget):
             button.setProperty("compactCommand", True)
         self.import_group.actions.addWidget(self.load_button)
         body.addWidget(self.import_group)
-        self.preparation_group = CommandGroup("Подготовка локальных проектов по тарифам дома")
+        self.preparation_group = CommandGroup("Подготовка локальных проектов по тарифам дома", inline=True)
         self.bulk_generate_button = QPushButton("Сформировать проекты по тарифам…")
         self.bulk_amend_button = QPushButton("Обновить отмеченные по тарифам…")
-        self.bulk_group = CommandGroup("Экспорт в ГИС ЖКХ — отмеченные периоды")
+        self.bulk_group = CommandGroup("Экспорт в ГИС ЖКХ — отмеченные периоды", inline=True)
         self.bulk_save_button = QPushButton("Сохранить проекты в ГИС…")
         self.bulk_approve_button = QPushButton("Разместить сохранённые проекты…")
         self.bulk_save_approve_button = QPushButton("Сохранить и разместить проекты…")
@@ -154,7 +155,9 @@ class ManagementFeesPage(QWidget):
         body.addWidget(self.operation_status)
         body.addWidget(self.queue_group)
         self.editor = SectionCard("Открытый период — сведения и действия")
+        self.editor.body.setSpacing(4)
         form = QFormLayout()
+        form.setVerticalSpacing(4)
         self.contract_combo = SafeComboBox()
         self.contract_combo.setMinimumContentsLength(20)
         self.contract_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -188,9 +191,9 @@ class ManagementFeesPage(QWidget):
         self.state_text = QLabel()
         self.state_text.setWordWrap(True)
         self.editor.body.addWidget(self.state_text)
-        self.local_record_group = CommandGroup("Локальные изменения открытого периода")
-        self.record_export_group = CommandGroup("Экспорт в ГИС ЖКХ — открытый период")
-        self.record_removal_group = CommandGroup("Удаление и аннулирование открытого периода")
+        self.local_record_group = CommandGroup("Локальные изменения открытого периода", inline=True)
+        self.record_export_group = CommandGroup("Экспорт в ГИС ЖКХ — открытый период", inline=True)
+        self.record_removal_group = CommandGroup("Удаление и аннулирование открытого периода", inline=True)
         self.edit_button = QPushButton("Изменить…")
         self.cancel_edit_button = QPushButton("Отменить локальные правки…")
         self.local_button = QPushButton("Сохранить локально")
@@ -386,6 +389,7 @@ class ManagementFeesPage(QWidget):
         if record:
             document = record["document"]
             context = self.store.context(self._house_id)
+            self._has_protocols = bool(context["protocols"])
             self.contract_combo.clear()
             self.contract_combo.addItem("Выберите договор", None)
             contracts = list(context["contracts"])
@@ -422,7 +426,6 @@ class ManagementFeesPage(QWidget):
     def _edited(self, *_):
         if not self._loading and self._record_id:
             self._dirty = True
-            self.state_text.setText("Есть несохранённые локальные изменения.")
             self._refresh_integration_status()
 
     def _document(self):
@@ -442,6 +445,7 @@ class ManagementFeesPage(QWidget):
             return False
         self._save_error = self._dirty = False
         self.state_text.setText("Локально: сохранено. Данные в ГИС не изменены.")
+        self.local_button.setEnabled(False)
         return True
 
     def _save_local(self):
@@ -568,7 +572,13 @@ class ManagementFeesPage(QWidget):
             context = self.store.context(self._house_id)
             context["protocols"] = result["protocols"]
             self.store.save_context(self._house_id, context)
-            self.operation_status.outcome(f"Доступных протоколов: {len(result['protocols'])}. Выберите основание по номеру и дате.", tone="success")
+            self._has_protocols = bool(context["protocols"])
+            if self._has_protocols:
+                self.operation_status.outcome(
+                    f"Доступных протоколов: {len(context['protocols'])}. Выберите основание по номеру и дате.", tone="success"
+                )
+            else:
+                self.operation_status.outcome("В ГИС нет доступных протоколов для этого дома.", tone="warning")
         self._run("load_fee_protocols", self._payload(), loaded)
 
     def _send(self, command):
@@ -694,6 +704,55 @@ class ManagementFeesPage(QWidget):
     def _refresh_workflow(self):
         self._refresh_integration_status()
 
+    def _tariff_availability(self):
+        # The connection timer runs even when another page is open.
+        key = (self._house_id, self.repository.connection.total_changes, date.today())
+        if key != getattr(self, "_tariff_key", None):
+            local = bool(self._house_id and self.repository.list_house_tariffs(self._house_id))
+            available = local or bool(self._house_id and self.repository.list_effective_house_tariffs(self._house_id))
+            self._tariff_state = available, local
+            self._tariff_key = key
+        return self._tariff_state
+
+    def _update_transfers(self, record, editable, connected, busy):
+        selected = self._selected_record_ids()
+        current = dict(record, document=self._document(), dirty=1) if record and self._dirty else record
+        organization = self.organization_combo.currentData()
+        reason = "Откройте период."
+        if current:
+            action = "save" if not current["remote"] or current["dirty"] else "approve"
+            reason = transfer_reason(self.repository, current, organization, action)
+        saved = bool(current and current["remote"] and not current["dirty"])
+        self.save_button.setEnabled(editable and not saved and connected and not busy and not reason)
+        self.approve_button.setEnabled(editable and connected and not busy and not reason)
+        offline = "" if connected else "Проверьте подключение и идентификаторы дома."
+        self.save_button.setToolTip(reason or offline or (
+            "Проект уже сохранён в ГИС." if saved else "Сохранить проект без размещения."
+        ))
+        self.approve_button.setToolTip(reason or offline or self.approve_button.text())
+        if editable and reason:
+            self.state_text.setText(f"{self.state_text.text().rstrip('.')}. {reason}")
+        rows = [current if current and current["id"] == key else self.store.get(key) for key in selected]
+        checked = [row for row in rows if row]
+        self.select_all_button.setEnabled(len(checked) < self.table.rowCount() and not busy)
+        self.clear_selection_button.setEnabled(bool(checked) and not busy)
+        self.selection_count.setText(f"Отмечено периодов: {len(checked)}")
+        self.bulk_group.setVisible(bool(checked))
+        _, local = self._tariff_availability()
+        self.bulk_amend_button.setEnabled(local and not busy and any(
+            not row["pending"] and (not row["remote"] or can_edit_remote(row["remote"])) for row in checked
+        ))
+        self.bulk_amend_button.setToolTip(
+            "Сначала заполните локальные тарифы в разделе «Дома»." if not local else
+            "Отметьте периоды для изменения." if not checked else
+            "Сравнить отмеченные периоды с локальными тарифами."
+        )
+        for button, action in ((self.bulk_save_button, "save"), (self.bulk_approve_button, "approve"),
+                               (self.bulk_save_approve_button, "save_approve")):
+            button.setEnabled(connected and not busy and any(
+                not transfer_reason(self.repository, row, organization, action) for row in checked
+            ))
+
     def _refresh_integration_status(self):
         busy = self._integration_busy or self._workflow_busy or self._queue_running
         record = self._record()
@@ -718,23 +777,37 @@ class ManagementFeesPage(QWidget):
             field.setEnabled(editable and not busy)
         # A server project belongs to its original contract; editing cannot move it.
         self.contract_combo.setEnabled(editable and not remote and not busy)
-        self.new_button.setEnabled(bool(house) and not busy)
+        available, _ = self._tariff_availability()
+        for button in (self.new_button, self.bulk_generate_button):
+            button.setEnabled(available and not busy)
+            button.setToolTip("Использовать тарифы выбранного дома." if available else
+                              "Сначала заполните тарифы в разделе «Дома»." if house else "Выберите дом.")
+        self.empty.setText(
+            "Выберите дом." if not house else
+            "Загрузите сведения из ГИС или создайте проект из тарифа дома." if available else
+            "Загрузите сведения из ГИС. Для создания проекта добавьте тариф в разделе «Дома»."
+        )
         self.load_button.setEnabled(connected and not busy)
         annulled = bool(remote and remote.get("status") == "TERMINATED")
         self.delete_button.setText("Убрать из списка…" if annulled else "Удалить локальный проект…")
         self.delete_button.setEnabled(bool(record and (not record["remote_guid"] or annulled)
                                            and not pending and not (annulled and changed)) and not busy)
-        self.local_button.setEnabled(editable and not busy)
-        self.protocol_button.setEnabled(editable and has_contract and not busy)
+        self.local_button.setEnabled(editable and self._dirty and not busy)
+        self.local_button.setToolTip("Сохранить правки в программе." if self._dirty else "Локальных изменений нет.")
+        self.protocol_button.setEnabled(editable and has_contract and self._has_protocols and not busy)
+        self.protocol_button.setToolTip(
+            "Сначала выберите договор." if not has_contract else
+            "Нажмите «Обновить протоколы», чтобы получить список из ГИС." if not self._has_protocols else
+            "Выберите протокол по номеру и дате."
+        )
         self.refresh_protocols_button.setEnabled(editable and has_contract and connected and not busy)
-        self.save_button.setEnabled(editable and has_contract and connected and not busy)
         save_first = not remote or changed
         self.approve_button.setText("Сохранить и разместить…" if save_first else "Разместить…")
-        may_place = (editable or bool(remote and remote["status"] == "DRAFT")) and supported and not pending
-        self.approve_button.setEnabled(bool(may_place and self._protocol and has_contract) and connected and not busy)
         self.annul_button.setEnabled(bool(remote and remote["status"] == "APPROVED" and
                                           not changed and not pending) and connected and not busy)
-        if record and not self._dirty:
+        if self._dirty:
+            self.state_text.setText("Есть несохранённые локальные изменения.")
+        elif record:
             text = STATUSES.get((remote or {}).get("status", "LOCAL"), "Неизвестное состояние")
             if pending:
                 text += ". Результат отправки не установлен. Загрузите сведения из ГИС."
@@ -753,28 +826,15 @@ class ManagementFeesPage(QWidget):
             reason = "Аннулированные сведения доступны для просмотра. Их локальную копию можно убрать из списка; повторная загрузка из ГИС вернёт её."
         elif not supported:
             reason = "Сведения с дополнительной детализацией или из внешней системы изменяются в ГИС. Размещённую запись можно аннулировать здесь."
-        elif remote and remote["status"] == "APPROVED":
+        elif remote and remote["status"] == "APPROVED" and not changed:
             reason = "«Изменить…» открывает локальные правки. Сохраните их как проект новой версии или сохраните и разместите. Тариф в «Домах» не изменится."
         else:
-            reason = "Размер платы копируется из «Домов». Выберите протокол из ГИС, затем сохраните проект в ГИС или сохраните и разместите его."
+            reason = ""
         warning = period_warning(record["document"]) if record else ""
-        self.reason.setText(reason + ("\n" + warning if warning else ""))
-        bulk_connected = bool(status and status.gis_page_ready and helper_supports_fees(status.helper_version))
-        self.bulk_generate_button.setEnabled(bool(house) and not busy)
-        checked = [self.store.get(record_id) for record_id in self._selected_record_ids()]
-        checked = [row for row in checked if row]
-        self.bulk_amend_button.setEnabled(any(not row["pending"] and (not row["remote"] or can_edit_remote(row["remote"]))
-                                              for row in checked) and not busy)
-        self.select_all_button.setEnabled(bool(record) and not busy)
-        self.clear_selection_button.setEnabled(bool(checked) and not busy)
-        self.selection_count.setText(f"Отмечено периодов: {len(checked)}")
-        for button, action in ((self.bulk_save_button, "save"), (self.bulk_approve_button, "approve"),
-                               (self.bulk_save_approve_button, "save_approve")):
-            candidates = [dict(row, document=self._document(), dirty=1) if row["id"] == self._record_id and self._dirty
-                          else row for row in checked]
-            button.setEnabled(bool(house) and bulk_connected and not busy and any(
-                not transfer_reason(self.repository, row, self.organization_combo.currentData(), action)
-                for row in candidates))
+        self.reason.setText("\n".join(filter(None, (reason, warning))))
+        self.reason.setVisible(bool(reason or warning))
+        self.load_button.setToolTip("Получить периоды и договоры выбранного дома." if connected else reason)
+        self._update_transfers(record, editable, connected, busy)
         self._update_queue_ui()
 
     def _can_start_bulk(self, *, require_connection=False):

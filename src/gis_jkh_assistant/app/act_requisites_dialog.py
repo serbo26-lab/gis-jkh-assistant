@@ -140,6 +140,7 @@ class ActRequisitesDialog(QDialog):
         root = QVBoxLayout(self)
         if embedded:
             root.setContentsMargins(0, 0, 0, 0)
+            root.setSpacing(4)
         title = repository.get_organization(organization_id).name if organization_id else repository.get_house(house_id).address
         context = QLabel(title)
         context.setWordWrap(True)
@@ -159,7 +160,7 @@ class ActRequisitesDialog(QDialog):
             save_address = QPushButton("Сохранить адресные реквизиты акта")
             save_address.clicked.connect(self._save_address)
             root.addWidget(save_address)
-        hint = QLabel("История полномочий: акт выбирает запись по своей дате. Если подходят несколько записей, подписанта нужно выбрать при подготовке. Старые акты не пересчитываются.")
+        hint = QLabel("Программа подбирает подписанта на дату акта. Если подходят несколько человек, выберите одного при подготовке акта.")
         hint.setWordWrap(True)
         root.addWidget(hint)
         actions = ActionFlowLayout() if embedded else QHBoxLayout()
@@ -169,6 +170,8 @@ class ActRequisitesDialog(QDialog):
             set_button_icon(button, name)
             button.clicked.connect(callback)
             actions.addWidget(button)
+            if name == "edit":
+                self.edit_button = button
         if organization_id:
             self.load_button = QPushButton("Получить руководителя из ГИС…")
             set_button_icon(self.load_button, "download-cloud")
@@ -181,7 +184,9 @@ class ActRequisitesDialog(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.cellDoubleClicked.connect(lambda *_: self._edit(self._current()))
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.table.cellDoubleClicked.connect(lambda *_: self.edit_button.click())
+        self.table.itemSelectionChanged.connect(self._selection_changed)
         root.addWidget(self.table, 1)
         if organization_id:
             images = ActionFlowLayout() if embedded else QHBoxLayout()
@@ -191,6 +196,8 @@ class ActRequisitesDialog(QDialog):
                 set_button_icon(button, name)
                 button.clicked.connect(callback)
                 images.addWidget(button)
+                if name == "signature":
+                    self.signature_button = button
             self.insert_images = QCheckBox("Вставлять загруженные изображения в новые акты")
             options = self.store.options(organization_id)
             self.insert_images.setChecked(bool(options["insert_images"]))
@@ -200,7 +207,6 @@ class ActRequisitesDialog(QDialog):
             self.image_info = QLabel()
             self.image_info.setWordWrap(True)
             root.addWidget(self.image_info)
-            self.table.currentCellChanged.connect(lambda *_: self._image_label())
             self.customer_signature_placeholder = QCheckBox("Использовать заглушку вместо подписи заказчика")
             self.customer_signature_placeholder.setChecked(bool(options["customer_signature_placeholder"]))
             self.customer_signature_placeholder.toggled.connect(lambda enabled: self._save_option(
@@ -211,7 +217,6 @@ class ActRequisitesDialog(QDialog):
             root.addWidget(placeholder_hint)
         if embedded:
             self.table.setMinimumHeight(100)
-            self.table.setMaximumHeight(150)
         else:
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
             buttons.button(QDialogButtonBox.StandardButton.Close).setText("Закрыть")
@@ -219,7 +224,10 @@ class ActRequisitesDialog(QDialog):
             root.addWidget(buttons)
         self._refresh()
 
-    def _refresh(self):
+    def _refresh(self, selected_id=None):
+        if selected_id is None and hasattr(self, "people"):
+            selected_id = (self._current() or {}).get("id")
+        self.table.blockSignals(True)
         self.people = self.store.list_people(**self.owner)
         self.table.setRowCount(len(self.people))
         for row, person in enumerate(self.people):
@@ -231,12 +239,25 @@ class ActRequisitesDialog(QDialog):
                 self.table.setItem(row, column, cell)
         self.table.resizeRowsToContents()
         if self.people:
-            self.table.selectRow(0)
+            selected = next((i for i, person in enumerate(self.people) if person["id"] == selected_id), 0)
+            self.table.selectRow(selected)
+        self.table.blockSignals(False)
+        if self._embedded:
+            self.table.setMaximumHeight(150 if self.people else 100)
+        self._selection_changed()
+
+    def _selection_changed(self):
+        selected = self._current() is not None
+        self.edit_button.setEnabled(selected)
+        self.edit_button.setToolTip("Изменить срок и реквизиты." if selected else "Добавьте или выберите запись в таблице.")
         if self.organization_id:
+            self.signature_button.setEnabled(selected)
+            self.signature_button.setToolTip("Подпись выбранного лица." if selected else "Сначала выберите подписанта.")
             self._image_label()
 
     def _current(self):
-        row = self.table.currentRow()
+        rows = self.table.selectionModel().selectedRows()
+        row = rows[0].row() if rows else -1
         return self.people[row] if 0 <= row < len(self.people) else None
 
     def _edit(self, person=None, candidate=None):
@@ -244,8 +265,8 @@ class ActRequisitesDialog(QDialog):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         try:
-            self.store.save_person(dialog.values(), person_id=person["id"] if person else None, **self.owner)
-            self._refresh()
+            saved_id = self.store.save_person(dialog.values(), person_id=person["id"] if person else None, **self.owner)
+            self._refresh(saved_id)
         except (ValueError, sqlite3.DatabaseError) as exc:
             QMessageBox.warning(self, "Не удалось сохранить", str(exc))
 
@@ -311,21 +332,29 @@ class ActRequisitesDialog(QDialog):
             # Do not retain a decoded full-page scan on every reopening.
             dialog.deleteLater()
 
-    def _load_chief(self):
-        if self._embedded and self.page.flush_pending_changes() is False:
-            return
+    def refresh_chief_action(self, reason=""):
         gateway = getattr(self.page, "integration_gateway", None)
-        if gateway is None:
-            return
-        version = gateway.status().helper_version or ""
+        version = gateway.status().helper_version if gateway else None
         try:
-            parts = tuple(map(int, version.split(".")))
+            parts = tuple(map(int, (version or "").split(".")))
             supported = len(parts) == 3 and parts >= (0, 1, 32)
         except ValueError:
             supported = False
-        if not supported:
-            QMessageBox.information(self, "Обновите помощник", "Для загрузки реквизитов руководителя нужен помощник 0.1.32 или новее.")
+        if not supported and not reason:
+            reason = "Для загрузки руководителя нужен помощник 0.1.32 или новее."
+        self.load_button.setEnabled(not reason and self._worker is None)
+        self.load_button.setToolTip(reason or "Проверьте ФИО и должность перед сохранением.")
+
+    def _load_chief(self):
+        if self.page is None:
             return
+        if self._embedded and self.page.flush_pending_changes() is False:
+            return
+        from .organization_sync import organization_import_reason
+        self.refresh_chief_action(organization_import_reason(self.page))
+        if not self.load_button.isEnabled():
+            return
+        gateway = self.page.integration_gateway
         worker = GisIntegrationWorker(gateway, "get_organization_act_signatory", {}, timeout=45, parent=self.page)
         self._worker = worker
         self.load_button.setEnabled(False)

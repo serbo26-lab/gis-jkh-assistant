@@ -36,7 +36,7 @@ from gis_jkh_assistant.work_fixation import (
     fact_validation_error,
     validate_fact_numbers,
 )
-from .monthly_commands import operation_months
+from .monthly_commands import operation_months, source_months
 from .icons import set_button_icon
 from gis_jkh_assistant.work_planning import active_months_for_work_list
 
@@ -190,7 +190,6 @@ class FixationPage(QWidget):
             self._resize_planned_table()
             self._resize_unplanned_table()
             self.month_status.setText("Период: —")
-            self._set_enabled(False)
             self._refresh_year_status()
             return
 
@@ -216,7 +215,6 @@ class FixationPage(QWidget):
             self._resize_planned_table()
             self._resize_unplanned_table()
             self.month_status.setText("Период: —")
-            self._set_enabled(False)
             self._refresh_year_status()
             return
 
@@ -235,12 +233,10 @@ class FixationPage(QWidget):
             self._resize_planned_table()
             self._resize_unplanned_table()
             self.month_status.setText(str(exc))
-            self._set_enabled(False)
             self._refresh_year_status()
             return
 
         self._current_period_id = period.id
-        self._set_enabled(True)
         self._load_table()
         self._load_unplanned_table()
         self._refresh_period_status()
@@ -655,7 +651,7 @@ class FixationPage(QWidget):
             dialog = AddUnplannedWorkDialog(
                 options, parent=self,
                 house_address=self.house_combo.currentText(),
-                month_label=f"{self.month_combo.currentText()} {self.year_combo.currentData()}",
+                month_label=f"{_MONTHS[self._current_month - 1]} {self.year_combo.currentData()}",
             )
             if dialog.exec() != dialog.DialogCode.Accepted:
                 return
@@ -790,7 +786,7 @@ class FixationPage(QWidget):
         return next((error for item in items if (error := fact_validation_error(item))), None)
 
     def _scope_changed(self, _scope: str) -> None:
-        self._set_enabled(bool(self._current_period_id))
+        self._refresh_gis_buttons()
 
     def _fill_scope_from_plan(self) -> None:
         if self._scope_is_period():
@@ -827,7 +823,8 @@ class FixationPage(QWidget):
         targets = [
             periods[month]
             for month in operation_months(self, work_list, year)
-            if month in periods and self._period_has_data(periods[month].id)
+            if month in periods and any(item_has_fact(item) for item in
+                                        self.repository.list_work_fixation_items(periods[month].id))
         ]
         if not targets:
             QMessageBox.information(
@@ -851,7 +848,7 @@ class FixationPage(QWidget):
         self._refresh_year_status()
 
     def _fill_month_from_plan(self) -> None:
-        if not self._current_period_id:
+        if not self._current_period_id or self._current_month not in source_months(self, quality=False):
             return
         if any(item_has_fact(item) for item in
                self.repository.list_work_fixation_items(self._current_period_id)):
@@ -888,16 +885,20 @@ class FixationPage(QWidget):
         if not work_list:
             return
 
+        sources = source_months(self, quality=False)
+        months = [m for m in operation_months(self, work_list, year) if m in sources]
+        if not months:
+            return
         answer = QMessageBox.question(
             self,
-            "Заполнить доступный период по плану?",
-            "Фактические показатели доступных месяцев в границах перечня будут заменены "
-            "соответствующими плановыми показателями. Продолжить?",
+            "Заполнить выбранный период по плану?",
+            f"Месяцев с планом — {len(months)}. В них фактические показатели будут заменены "
+            "плановыми. Месяцы без плана будут пропущены. Продолжить?",
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
 
-        for month in operation_months(self, work_list, year):
+        for month in months:
             period = self.repository.get_or_create_work_fixation_period(
                 work_list_id=work_list.id,
                 year=year,
@@ -965,21 +966,12 @@ class FixationPage(QWidget):
             text += f" • внеплановых: {len(unplanned)}"
         if photo_count:
             text += f" • фото: {photo_count}"
-        status = str(period.gis_status or "").upper()
-        if status == "SAVED":
-            text += " • размещено в ГИС ЖКХ"
-        elif status == "MODIFIED":
-            text += " • изменено после размещения"
-        elif status == "ERROR":
-            text += " • ошибка размещения"
-        elif filled:
-            text += " • готово локально"
         if period.gis_last_error:
             text += f" • {period.gis_last_error}"
         self.month_status.setText(text)
 
     def _refresh_year_status(self) -> None:
-        refresh_monthly(self, "fixation")
+        self._refresh_gis_buttons()
 
 
     def _periods_with_data_for_year(self) -> list[WorkFixationPeriod]:
@@ -1636,19 +1628,6 @@ class FixationPage(QWidget):
         refresh_monthly(self, "fixation")
         if hasattr(self, "fact_history"):
             self.fact_history.refresh()
-
-    def _set_enabled(self, enabled: bool) -> None:
-        self.table.setEnabled(enabled)
-        self.unplanned_table.setEnabled(enabled)
-        period_scope = self._scope_is_period()
-        local_enabled = (
-            bool(self._current_work_list_id)
-            if period_scope
-            else enabled
-        )
-        self.fill_month_button.setEnabled(local_enabled)
-        self.clear_month_button.setEnabled(local_enabled)
-        self._refresh_gis_buttons()
 
     def set_view_mode(self, mode: str) -> None:
         compact_monthly(self, mode != "normal")

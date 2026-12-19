@@ -122,7 +122,13 @@ class AddQualityActDialog(QDialog):
             QDialogButtonBox.StandardButton.Save
             | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Добавить")
+        self.save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
+        self.save_button.setText("Добавить")
+        self.number_edit.textChanged.connect(self._check_required)
+        self.file_edit.textChanged.connect(self._check_required)
+        self.period_from.dateChanged.connect(self._check_required)
+        self.period_to.dateChanged.connect(self._check_required)
+        self._check_required()
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
         root.addWidget(buttons)
 
@@ -132,6 +138,17 @@ class AddQualityActDialog(QDialog):
         self.ensurePolished()
         # QFormLayout's compressed minimum overlaps styled fields at 150%.
         self.setMinimumSize(self.sizeHint())
+
+    def _check_required(self):
+        reason = ""
+        if not self.number_edit.text().strip():
+            reason = "Укажите номер акта."
+        elif self._file_path is None:
+            reason = "Выберите файл акта."
+        elif self.period_from.date() > self.period_to.date():
+            reason = "Проверьте начало и окончание отчётного периода."
+        self.save_button.setEnabled(not reason)
+        self.save_button.setToolTip(reason or "Добавить акт к работе.")
 
     def _choose_file(self) -> None:
         raw, _ = QFileDialog.getOpenFileName(

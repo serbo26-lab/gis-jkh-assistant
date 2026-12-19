@@ -81,14 +81,23 @@ class OrganizationDialog(QDialog):
             setattr(self, name, getattr(self.form, name))
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Сохранить")
-        buttons.button(QDialogButtonBox.StandardButton.Save).setObjectName("PrimaryButton")
+        self.save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
+        self.save_button.setText("Сохранить")
+        self.save_button.setObjectName("PrimaryButton")
+        self.name_edit.textChanged.connect(self._update_save)
+        self.ogrn_edit.textChanged.connect(self._update_save)
+        self._update_save()
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
         buttons.accepted.connect(self._validate_and_accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
         layout.addWidget(self.form)
         layout.addWidget(buttons)
+
+    def _update_save(self):
+        ready = bool(self.name_edit.text().strip() and self.ogrn_edit.text().strip())
+        self.save_button.setEnabled(ready)
+        self.save_button.setToolTip("Сохранить организацию." if ready else "Укажите наименование и ОГРН.")
 
     def values(self) -> dict[str, str | None]:
         return self.form.values()
@@ -319,11 +328,20 @@ class HouseTariffDialog(QDialog):
         cancel_button.setText("Отмена")
         save_button.clicked.connect(self._validate_and_accept)
         cancel_button.clicked.connect(self.reject)
+        self.save_button = save_button
+        for field in (self.amount_edit, self.start_date_edit, self.end_date_edit):
+            field.textChanged.connect(self._update_save)
+        self._update_save()
 
         layout = QVBoxLayout(self)
         layout.addWidget(explanation)
         layout.addLayout(form)
         layout.addWidget(buttons)
+
+    def _update_save(self):
+        ready = all(field.text().strip() for field in (self.amount_edit, self.start_date_edit, self.end_date_edit))
+        self.save_button.setEnabled(ready)
+        self.save_button.setToolTip("Сохранить тариф." if ready else "Заполните сумму и обе даты тарифа.")
 
     def _suggest_end(self):
         if self.end_date_edit.text() != self._suggested_end:
@@ -365,7 +383,7 @@ class HouseTariffDialog(QDialog):
             amount = Decimal(raw)
         except InvalidOperation:
             amount = Decimal("0")
-        if amount <= 0:
+        if not amount.is_finite() or amount <= 0:
             QMessageBox.warning(
                 self,
                 "Проверьте тариф",

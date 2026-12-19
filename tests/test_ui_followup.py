@@ -115,13 +115,13 @@ def test_expanded_guidance_and_metadata_fit_after_resize(desktop, theme):
                 )
             if index == 3:
                 assert_inside(page.add_unplanned_button, page.unplanned_card)
-                assert_inside(page.unplanned_toggle, page.unplanned_card)
+                assert_inside(page.unplanned_label, page.unplanned_card)
                 # Adjacent themed frame strokes may share a pixel; content and
                 # the outside toolbar must never occupy the same rectangle.
                 fact_content = page.data_card.contentsRect().translated(page.data_card.pos())
                 unplanned_content = page.unplanned_card.contentsRect().translated(page.unplanned_card.pos())
                 assert not fact_content.intersects(unplanned_content)
-                for button in (page.add_unplanned_button, page.unplanned_toggle):
+                for button in (page.add_unplanned_button, page.unplanned_label):
                     position = button.mapTo(page.unplanned_splitter, QPoint(0, 0))
                     assert not button.rect().translated(position).intersects(fact_content)
         page.workflow.help_button.setChecked(False)
@@ -131,19 +131,24 @@ def test_month_period_and_acts_commands_keep_separate_scopes(desktop, monkeypatc
     for index in (3, 4):
         page = _select_page(desktop, index)
         settle()
-        assert page.month_commands_group.caption.text() == "Действия с выбранным месяцем"
-        assert page.period_commands_group.caption.text() == "Действия с выбранным периодом"
+        assert page.import_group.caption.text() == "Импорт из ГИС ЖКХ"
+        assert page.export_group.caption.text() == "Экспорт в ГИС ЖКХ"
+        assert page.period_from.parentWidget() is page.range_group
+        assert page.period_to.parentWidget() is page.range_group
         current = page.load_gis_button if index == 4 else page.load_month_button
         clearing = page.clear_values_button if index == 4 else page.clear_month_button
         clear_period = page.clear_period_values_button if index == 4 else page.clear_period_button
-        assert current.parentWidget() is page.month_commands_group
-        assert clearing.parentWidget() is page.month_commands_group
-        assert clear_period.parentWidget() is page.period_commands_group
+        assert current.parentWidget() is page.import_group
+        assert page.load_period_button.parentWidget() is page.import_group
+        assert page.publish_period_button.parentWidget() is page.export_group
+        assert clearing.parentWidget() is page.danger_group
+        assert clear_period.parentWidget() is page.danger_group
         assert clearing.isVisibleTo(page) and clear_period.isVisibleTo(page)
         assert clearing.menu() is None and clear_period.menu() is None
         assert page.load_period_button.text() == "Загрузить период из ГИС"
         assert page.publish_period_button.text() == "Разместить период в ГИС"
-        for group in (page.month_commands_group, page.period_commands_group):
+        for group in (page.range_group, page.import_group, page.preparation_group,
+                      page.export_group, page.danger_group):
             for i in range(group.actions.count()):
                 widget = group.actions.itemAt(i).widget()
                 if widget.isVisibleTo(page):
@@ -151,7 +156,7 @@ def test_month_period_and_acts_commands_keep_separate_scopes(desktop, monkeypatc
     page = desktop.window.quality_page
     commands = page.acts_commands_group.actions
     assert [commands.itemAt(i).widget() for i in range(commands.count())] == [
-        page.month_acts_button, page.upload_acts_button, page.auto_act_month_button,
+        page.acts_commands_group.caption, page.month_acts_button, page.upload_acts_button, page.auto_act_month_button,
         page.auto_act_period_button, page.selected_act_button,
     ]
     assert page.upload_acts_button.text() == "Добавить готовый акт…"
@@ -194,16 +199,42 @@ def test_header_selection_preserves_act_links_and_recalculation(desktop):
     assert all(isinstance(command, QPushButton) for command in header.commands)
 
 
-def test_header_selection_buttons_have_sequential_keyboard_focus(desktop):
+def test_header_keyboard_skips_inapplicable_commands(desktop):
     page = _select_page(desktop, 4)
-    page.include_all_button.setFocus()
-    settle()
-    assert desktop.app.focusWidget() is page.include_all_button
-    QTest.keyClick(page.include_all_button, Qt.Key_Tab)
-    assert desktop.app.focusWidget() is page.exclude_all_button
-    QTest.keyClick(page.exclude_all_button, Qt.Key_Backtab)
-    assert desktop.app.focusWidget() is page.include_all_button
-    QTest.keyClick(page.include_all_button, Qt.Key_Tab)
-    assert desktop.app.focusWidget() is page.exclude_all_button
-    QTest.keyClick(page.exclude_all_button, Qt.Key_Tab)
-    assert desktop.app.focusWidget() is page.table
+    for selected in (False, True):
+        page._set_all_included(selected)
+        enabled, disabled = (page.exclude_all_button, page.include_all_button) if selected else (
+            page.include_all_button, page.exclude_all_button)
+        assert enabled.isEnabled() and not disabled.isEnabled()
+        enabled.setFocus()
+        settle()
+        assert desktop.app.focusWidget() is enabled
+        QTest.keyClick(enabled, Qt.Key_Tab)
+        assert desktop.app.focusWidget() is page.table
+
+
+def test_downstream_visual_order_and_bounds(desktop):
+    for index in (2, 3, 4):
+        page = _select_page(desktop, index)
+        for width in (1366, 1024):
+            desktop.window.resize(width, 768)
+            settle()
+            controls = [page.house_combo, page.list_selector, page.year_combo]
+            if index == 2:
+                controls.extend((page.load_gis_button, page.distribute_button, page.table,
+                                 page.publish_button, page.clear_button))
+            else:
+                controls.extend((page.months_card, page.range_group, page.import_group,
+                                 page.preparation_group, page.table))
+                if index == 3:
+                    controls.append(page.unplanned_card)
+                else:
+                    controls.append(page.acts_commands_group)
+                controls.extend((page.export_group, page.danger_group))
+            bottom = 0
+            for control in controls:
+                pos = control.mapTo(page.page_content, QPoint(0, 0))
+                assert pos.y() >= bottom, (index, width, control, bottom, pos)
+                assert pos.x() + control.width() <= page.page_content.width()
+                bottom = pos.y() + control.height()
+            assert bottom <= page.page_content.height()

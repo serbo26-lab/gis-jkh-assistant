@@ -36,8 +36,12 @@ def test_sections_and_direct_organization_commands(desktop):
     assert page.requisites.isVisibleTo(page)
     assert page.organization_combo is window.houses_page.organization_combo
     assert page.organization_combo.parentWidget() is page.page_content
+    assert not page.save_button.isEnabled() and not page.cancel_button.isEnabled()
+    assert not page.requisites.signature_button.isEnabled()
     page.form.name_edit.setText("Отменяемая правка")
+    assert page.save_button.isEnabled() and page.cancel_button.isEnabled()
     page.cancel_button.click()
+    assert not page.save_button.isEnabled() and not page.cancel_button.isEnabled()
     assert page.form.name_edit.text() == desktop.organization.name
     assert desktop.repository.get_organization(desktop.organization.id).name == desktop.organization.name
     assert not hasattr(window.houses_page, "organization_actions_button")
@@ -187,6 +191,7 @@ def test_embedded_chief_read_locks_context_and_finishes_before_close(desktop, mo
     notices = []
     monkeypatch.setattr(QMessageBox, "information", lambda *a: notices.append(a[2]))
     monkeypatch.setattr(page.requisites, "_edit", lambda **kw: notices.append(kw["candidate"]))
+    page.refresh_availability()
     page.requisites.load_button.click()
     worker = page.requisites._worker
     assert worker.command_type == "get_organization_act_signatory"
@@ -211,6 +216,7 @@ def test_close_waits_for_embedded_chief_worker(desktop, monkeypatch):
     from dataclasses import replace
     monkeypatch.setattr(desktop.gateway, "status", lambda: replace(original_status(), helper_version="0.1.32"))
     monkeypatch.setattr(QMessageBox, "warning", lambda *_: None)
+    page.refresh_availability()
     page.requisites.load_button.click()
     worker = page.requisites._worker
     window.close()

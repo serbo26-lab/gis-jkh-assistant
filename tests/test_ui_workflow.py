@@ -618,7 +618,9 @@ def test_planning_lifecycle_tracks_edits_even_within_the_same_second(desktop, mo
     page._load_table()
     assert page.workflow._key == "load"
     assert page.distribute_button.isVisibleTo(page)
+    assert not page.clear_button.isEnabled() and not page.publish_button.isEnabled()
     page.table.item(0, 3).setText("12")
+    assert page.clear_button.isEnabled() and page.publish_button.isEnabled()
     assert page.workflow.primary.text() == "Разместить план"
     workers = []
 
@@ -662,6 +664,9 @@ def test_historical_plan_explains_why_it_cannot_be_published(desktop):
     assert not page.publish_button.isEnabled()
     assert not page.workflow.primary.isEnabled()
     assert "Исторический план" in page.workflow.reason.text()
+    from PySide6.QtCore import Qt
+    assert not page.table.item(0, 3).flags() & Qt.ItemFlag.ItemIsEditable
+    assert not page.distribute_button.isEnabled() and not page.clear_button.isEnabled()
     assert page.load_gis_button.isEnabled()
 
 
@@ -918,6 +923,9 @@ def test_month_badge_keeps_a_sync_error_visible_even_with_remote_status(desktop,
         )
     page._month_changed()
     assert "ошибка" in page.month_buttons[1].text().lower()
+    assert "ошибка" in page.current_commands_label.text()
+    assert page.current_commands_label.property("dataTone") == "danger"
+    assert "Сессия завершена" in page.current_commands_label.toolTip()
 
 
 @pytest.mark.parametrize("page_index", [3, 4])

@@ -60,7 +60,12 @@ def test_session_failure_preserves_browser_connection_and_requires_checking_the_
     assert not settings.recover_connection_button.isHidden()
     assert settings.recover_connection_button.text() == "Как проверить сессию ГИС ЖКХ…"
     settings.recover_connection_button.setChecked(True)
+    window._refresh_integration_status()
     assert not settings.recovery_steps.isHidden()
+    assert settings.recover_connection_button.text() == "Скрыть инструкцию"
+    settings.recover_connection_button.click()
+    assert settings.recovery_steps.isHidden()
+    assert settings.recover_connection_button.text() == "Как проверить сессию ГИС ЖКХ…"
     assert SESSION_CONNECTION_GUIDANCE in settings.recovery_steps.text()
     assert "Локальная работа доступна" in settings.recovery_steps.text()
     assert "Повторная установка помощника не нужна" in settings.recovery_steps.text()

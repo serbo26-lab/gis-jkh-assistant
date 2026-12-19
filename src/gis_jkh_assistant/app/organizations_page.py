@@ -36,7 +36,7 @@ class OrganizationsPage(QWidget):
         self.page_content = content
         body = QVBoxLayout(content)
         body.setContentsMargins(12, 10, 12, 10)
-        body.setSpacing(8)
+        body.setSpacing(5)
         title = QLabel("Управляющая организация")
         title.setObjectName("Title")
         body.addWidget(title)
@@ -86,6 +86,8 @@ class OrganizationsPage(QWidget):
         save_actions.addWidget(self.cancel_button)
         save_actions.addStretch(1)
         self.basic.body.addLayout(save_actions)
+        for field in (self.form.name_edit, self.form.ogrn_edit, self.form.kpp_edit, self.form.comment_edit):
+            field.textChanged.connect(self._update_edit_actions)
         body.addWidget(self.basic)
         self.people = SectionCard("Руководитель и подписанты актов")
         body.addWidget(self.people)
@@ -108,23 +110,33 @@ class OrganizationsPage(QWidget):
         return any(worker is not None and worker.isRunning()
                    for worker in (self._organization_sync_worker, chief))
 
+    def _update_edit_actions(self):
+        changed = self._saved_values is not None and self.form.values() != self._saved_values
+        self.save_button.setEnabled(changed)
+        self.cancel_button.setEnabled(changed)
+        self.save_button.setToolTip("Сохранить изменения в программе." if changed else "В реквизитах нет изменений.")
+
     def refresh_availability(self):
         busy = bool(self._bulk_operation_name is not None or self._bulk_worker_running()
                     or getattr(self, "_workflow_busy", False))
         houses_busy = bool(self.houses_page._bulk_operation_name or self.houses_page._bulk_worker_running()
                            or getattr(self.houses_page, "_workflow_busy", False))
         switch_busy = getattr(self.window(), "organization_switch_busy", lambda: False)()
-        self.organization_combo.setEnabled(not busy and not houses_busy and not switch_busy)
+        self.organization_combo.setEnabled(self.organization_combo.count() > 0 and not busy and not houses_busy and not switch_busy)
         self.add_org_button.setEnabled(not busy and not houses_busy and not switch_busy)
         reason = organization_import_reason(self)
         self.load_organization_button.setEnabled(not reason and not busy and not houses_busy and not switch_busy)
         self.load_organization_button.setToolTip(reason or "Получить реквизиты из открытого кабинета и проверить перед добавлением.")
         available = bool(self._current_organization_id) and not busy and not houses_busy
         self.basic.setEnabled(available)
+        self._update_edit_actions()
+        self.people.setEnabled(available)
+        if self.requisites is not None:
+            self.requisites.refresh_chief_action(reason)
         self.delete_org_button.setEnabled(available)
         if self._current_organization_id:
-            self.workflow.show_step(2, "Проверьте реквизиты УО и перейдите к домам",
-                "Руководители и параметры подписи ниже используются при подготовке актов. Их можно заполнить позже.",
+            self.workflow.show_step(2, "Проверьте реквизиты УО",
+                "Сверьте название, ОГРН и КПП. Сведения о руководителе и подпись понадобятся при подготовке актов.",
                 "next", "Перейти к домам", reason="Дождитесь завершения операции." if busy else "")
         else:
             from_gis = not reason
@@ -188,6 +200,7 @@ class OrganizationsPage(QWidget):
             self.organization_combo.setItemText(index, self._saved_values["name"])
         self.houses_page._reload_card_org_combo()
         self.houses_page._refresh_workflow()
+        self._update_edit_actions()
         self._set_bulk_status("Реквизиты УО сохранены.")
         return True
 
@@ -196,6 +209,7 @@ class OrganizationsPage(QWidget):
         organization = self.repository.get_organization(self._current_organization_id)
         self.form.set_organization(organization)
         self._saved_values = self.form.values()
+        self._update_edit_actions()
         self._set_bulk_status("Правки реквизитов отменены.")
 
     def _flush_autosave(self):

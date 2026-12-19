@@ -59,12 +59,16 @@ def gis_error_text(
 def context_text(widget) -> str:
     """Read the visible selectors; never query a possibly unavailable database."""
     values = []
-    for name in ("organization_combo", "house_combo", "registry_combo", "work_list_combo", "year_combo", "month_combo"):
+    for name in ("organization_combo", "house_combo", "registry_combo", "work_list_combo", "year_combo"):
         control = getattr(widget, name, None)
         if control is not None and control.currentText():
             value = control.currentText().replace("\n", " · ")
             if value not in values:
                 values.append(value)
+    month = getattr(widget, "_current_month", None)
+    if month:
+        from .page_layouts import MONTHS
+        values.append(MONTHS[month - 1])
     return " • ".join(values)
 
 

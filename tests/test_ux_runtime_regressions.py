@@ -200,6 +200,10 @@ def test_close_drains_real_qthread_callbacks_before_database_close(desktop, mess
 def test_scaled_monthly_first_row_is_visible_and_not_clipped(desktop, index, scale):
     page = _select_page(desktop, index)
     desktop.window._scale_changed(scale)
+    if index == 4:
+        item = page.store.list_items(page._current_period_id)[0]
+        page.store.update_item(item.id, included=True, cost="100", days_count=None, cost_reduction=None)
+        page._month_changed()
     # Real monetary input expands ResizeToContents columns and requires a
     # horizontal scrollbar even at 100%; name sizing stays in production mode.
     page.table.item(0, 1 if index == 3 else 2).setText("1" + "0" * 80 + ".00")

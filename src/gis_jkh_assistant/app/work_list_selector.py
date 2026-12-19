@@ -143,7 +143,7 @@ class WorkListSelector(QTableWidget):
         return False
 
 
-def install_selector(page, root, source, *, start=2):
+def install_selector(page, root, source, *, start=2, following_controls=()):
     """Keep guidance and context above a vertically resizable registry/workspace."""
     source.hide()
     page.list_selector = WorkListSelector(page, source)
@@ -162,6 +162,8 @@ def install_selector(page, root, source, *, start=2):
     # disclosure grows, letting child widgets overlap instead of scrolling.
     workspace.height_guard = ContentHeightGuard(workspace)
     page.workspace_splitter = WorkspaceSplitter()
+    if following_controls:
+        page.workspace_splitter.setHandleWidth(4)
     page.workspace_splitter.setChildrenCollapsible(False)
     page.workspace_splitter.addWidget(page.list_selector)
     page.workspace_splitter.addWidget(workspace)
@@ -186,5 +188,6 @@ def install_selector(page, root, source, *, start=2):
     following = getattr(page, "year_combo", None) or getattr(page, "start_month", None)
     if following:
         chain.append(following)
+    chain.extend(following_controls)
     for before, after in zip(chain, chain[1:]):
         QWidget.setTabOrder(before, after)
