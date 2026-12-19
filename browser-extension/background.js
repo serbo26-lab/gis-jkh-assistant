@@ -10,7 +10,7 @@ const KEEP_ALIVE_TAB_TIMEOUT_MS = 25 * 1000;
 const KEEP_ALIVE_CONCURRENCY = 3;
 const ORGANIZATION_PROBE_TIMEOUT_MS = 20 * 1000;
 const KEEP_ALIVE_ALARM = "gis-jkh-session-keepalive";
-const HELPER_CODE_VERSION = "0.1.40";
+const HELPER_CODE_VERSION = "0.1.41";
 // Only the wizard replaces this marker. Raw and legacy copies stay manual.
 const HELPER_INSTALLATION = "";
 let reloadAttempted = false;
@@ -2661,6 +2661,7 @@ async function runGisCommand(command) {
               item.fiasHouseCodes?.includes(payload.fiasHouseGuid) && item.votingGuid && item.votingVersionGuid) {
             result.push({votingGuid: item.votingGuid, votingVersionGuid: item.votingVersionGuid,
               protocolCode: item.protocolCode || "Без номера", protocolDate: feeDate(item.protocolDate),
+              votingForm: item.votingForm?.name || item.votingForm?.code || (typeof item.votingForm === "string" ? item.votingForm : ""),
               fiasHouseCodes: item.fiasHouseCodes, eligible: true, cancelled: false});
           }
         }
@@ -2668,6 +2669,34 @@ async function runGisCommand(command) {
       }
       throw new Error("Слишком много протоколов. Уточните выбор в ГИС.");
     }
+    // Forward only the fields displayed in the preview, never the full meeting card.
+    function agendaQuestion(entry) {
+      const question = entry?.question;
+      if (typeof question?.questionName !== "string" || !question.questionName.trim()) {
+        throw new Error("ГИС вернула неполные сведения о вопросах повестки.");
+      }
+      const text = value => typeof value === "string" || Number.isFinite(value) ? String(value) : "";
+      return {number: text(question.questionNumber), text: question.questionName,
+        result: text(entry.votingResume), yes: text(entry.votingResultTrue),
+        no: text(entry.votingResultFalse), abstained: text(entry.votingResultAbstent)};
+    }
+
+    async function feeProtocolAgenda({votingGuid, votingVersionGuid, fiasHouseGuid}) {
+      const guid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+      if (!fiasHouseGuid || !guid.test(votingGuid) || !guid.test(votingVersionGuid)) {
+        throw new Error("Не удалось определить протокол. Обновите список протоколов дома.");
+      }
+      const card = await request("GET", "/voting/api/rest/services/protocol/" + votingGuid,
+        undefined, "/voting/card/view/" + votingGuid);
+      if (card?.votingGuid !== votingGuid || card.votingVersionGuid !== votingVersionGuid ||
+          card.cancelled || (card.fiasHouseCodes && !card.fiasHouseCodes.includes(fiasHouseGuid))) {
+        throw new Error("ГИС вернула другую запись или версию. Обновите список протоколов дома.");
+      }
+      const entries = card.madeDecisionList ?? [];
+      if (!Array.isArray(entries)) throw new Error("Не удалось прочитать повестку из ГИС.");
+      return {votingGuid, votingVersionGuid, questions: entries.map(agendaQuestion)};
+    }
+
     function normalizeFee(dto) {
       if (!dto?.guid || !dto.lastUpdate || !["DRAFT", "APPROVED", "TERMINATED"].includes(dto.status)) {
         throw new Error("ГИС не подтвердила состояние сведений о плате.");
@@ -2727,6 +2756,7 @@ async function runGisCommand(command) {
     }
     async function feeCommand(payload, type) {
       if (!payload.organizationContext?.ogrn) throw new Error("Выберите УО перед обменом сведениями о плате.");
+      if (type === "load_fee_protocol_agenda") return feeProtocolAgenda(payload);
       if (type === "save_and_approve_management_fee") {
         // The GIS UI's direct-placement action is also save -> read -> approval.
         // These are two server operations, not one atomic mutation.
@@ -2865,7 +2895,7 @@ async function runGisCommand(command) {
     // may have happened after discovery. Writes are also checked by request().
     await assertOrganization();
 
-    if (["load_management_fees", "load_fee_protocols", "save_management_fee_project", "save_and_approve_management_fee",
+    if (["load_management_fees", "load_fee_protocols", "load_fee_protocol_agenda", "save_management_fee_project", "save_and_approve_management_fee",
          "approve_management_fee", "annul_management_fee"].includes(command.type)) {
       return {ok: true, result: await feeCommand(command.payload || {}, command.type)};
     }

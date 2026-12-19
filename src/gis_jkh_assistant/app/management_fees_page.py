@@ -7,7 +7,7 @@ from datetime import date
 from PySide6.QtCore import QDate, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout,
+    QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QFormLayout,
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMessageBox,
     QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -24,6 +24,7 @@ from .icons import set_button_icon
 from .workflow_widgets import CommandGroup, OperationStatus, SectionCard, style_danger_button
 from .fee_bulk_dialogs import FeeAmendmentDialog, FeeGenerationDialog, FeeQueueDialog
 from .fee_bulk_queue import FeeQueue
+from .fee_protocol_dialog import choose_protocol
 from .widgets import SafeComboBox
 
 
@@ -545,33 +546,10 @@ class ManagementFeesPage(QWidget):
         if not protocols:
             QMessageBox.information(self, "Нет доступных протоколов", "Нажмите «Обновить протоколы». Если список пуст, разместите подходящий протокол ОСС в ГИС.")
             return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Основание из ГИС ЖКХ")
-        dialog.resize(620, 360)
-        layout = QVBoxLayout(dialog)
-        caption = QLabel("Выберите протокол по номеру и дате. Одного совпадения номера недостаточно.")
-        caption.setWordWrap(True)
-        layout.addWidget(caption)
-        table = QTableWidget(len(protocols), 2)
-        table.setHorizontalHeaderLabels(("Номер протокола", "Дата протокола"))
-        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        for i, item in enumerate(protocols):
-            table.setItem(i, 0, QTableWidgetItem(item["protocolCode"]))
-            table.setItem(i, 1, QTableWidgetItem(display_date(item["protocolDate"])))
-        table.setCurrentCell(-1, -1)
-        layout.addWidget(table)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Выбрать протокол")
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
-        table.itemSelectionChanged.connect(lambda: buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(table.currentRow() >= 0))
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        if dialog.exec() == QDialog.DialogCode.Accepted and table.currentRow() >= 0:
-            self._protocol = protocols[table.currentRow()]
+        chosen = choose_protocol(self, self, protocols, self._protocol)
+        if chosen and any(chosen.get(key) != (self._protocol or {}).get(key)
+                          for key in ("votingGuid", "votingVersionGuid")):
+            self._protocol = chosen
             self.protocol_text.setText(protocol_label(self._protocol))
             self._edited()
 
@@ -609,7 +587,7 @@ class ManagementFeesPage(QWidget):
             self._has_protocols = bool(context["protocols"])
             if self._has_protocols:
                 self.operation_status.outcome(
-                    f"Доступных протоколов: {len(context['protocols'])}. Выберите основание по номеру и дате.", tone="success"
+                    f"Доступных протоколов: {len(context['protocols'])}. Откройте список и выберите основание.", tone="success"
                 )
             else:
                 self.operation_status.outcome("В ГИС нет доступных протоколов для этого дома.", tone="warning")
@@ -841,7 +819,7 @@ class ManagementFeesPage(QWidget):
         self.protocol_button.setToolTip(
             "Сначала выберите договор." if not has_contract else
             "Нажмите «Обновить протоколы», чтобы получить список из ГИС." if not self._has_protocols else
-            "Выберите протокол по номеру и дате."
+            "Выберите протокол и просмотрите повестку собрания."
         )
         self.refresh_protocols_button.setEnabled(editable and has_contract and connected and not busy)
         save_first = not remote or changed
