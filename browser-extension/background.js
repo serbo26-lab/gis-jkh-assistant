@@ -10,7 +10,7 @@ const KEEP_ALIVE_TAB_TIMEOUT_MS = 25 * 1000;
 const KEEP_ALIVE_CONCURRENCY = 3;
 const ORGANIZATION_PROBE_TIMEOUT_MS = 20 * 1000;
 const KEEP_ALIVE_ALARM = "gis-jkh-session-keepalive";
-const HELPER_CODE_VERSION = "0.1.39";
+const HELPER_CODE_VERSION = "0.1.40";
 // Only the wizard replaces this marker. Raw and legacy copies stay manual.
 const HELPER_INSTALLATION = "";
 let reloadAttempted = false;
@@ -2633,7 +2633,7 @@ async function runGisCommand(command) {
     }
 
     async function feeProtocolPage(payload, contract, page) {
-      const url = `/voting/api/rest/services/protocol/search-lite;page=${page};itemsPerPage=10`;
+      const url = `/voting/api/rest/services/protocol/search-lite?page=${page}&itemsPerPage=10`;
       try {
         return await request("POST", url, {fiasHouseCodes: [payload.fiasHouseGuid], eligible: true,
           meetingTypes: ["OWNERS"], questionTypeCodes: ["12.1", "15.1"], decisionIsMade: true}, feeState(contract));

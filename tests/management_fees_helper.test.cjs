@@ -31,9 +31,11 @@ function fixture(options = {}) {
     const contracts = options.contracts || [contractDto];
     if (url.endsWith("/documents/search")) return {data: contracts.map(c => ({...c, managementOrgOgrn: org.ogrn, totalCount: contracts.length}))};
     if (url.includes("/managements/versions/")) return {data: contracts.find(c => url.endsWith(c.versionInfoDTO.guid))};
-    if (url.includes("/protocol/search-lite")) {
+    const protocolSearch = url.match(/^\/voting\/api\/rest\/services\/protocol\/search-lite\?page=(\d+)&itemsPerPage=10$/);
+    if (protocolSearch && method === "POST") {
       if (options.protocolError) throw {config, ...options.protocolError};
-      return {data: options.protocolPage || {items: state.protocols, total: state.protocols.length}};
+      const offset = (Number(protocolSearch[1]) - 1) * 10;
+      return {data: options.protocolPage || {items: state.protocols.slice(offset, offset + 10), total: state.protocols.length}};
     }
     if (url.startsWith(base + "/search;")) {
       if (options.feeLists?.[config.data.agreementRootGuid]) return {data: options.feeLists[config.data.agreementRootGuid]};
@@ -120,6 +122,26 @@ for (const oldResponse of [{items: null, totalCount: 0}, {totalCount: "0"}, {unk
     assert.match(protocolsCall.headers["State-GUID"], /contract-version/);
   });
 }
+
+test("protocol search uses the GIS query string and filters on every page", async () => {
+  const protocols = Array.from({length: 11}, (_, i) => ({
+    ...protocol, votingGuid: `root-${i}`, votingVersionGuid: `version-${i}`,
+  }));
+  const f = fixture({protocols});
+  const reply = await f.run("load_management_fees");
+  assert.equal(reply.ok, true, reply.error);
+  assert.deepEqual(reply.result.protocols.map(p => p.votingGuid), protocols.map(p => p.votingGuid));
+  const queries = f.calls.filter(c => c.url.includes("/protocol/search-lite"));
+  assert.deepEqual(queries.map(c => c.url), [
+    "/voting/api/rest/services/protocol/search-lite?page=1&itemsPerPage=10",
+    "/voting/api/rest/services/protocol/search-lite?page=2&itemsPerPage=10",
+  ]);
+  for (const query of queries) {
+    assert.deepEqual(query.data, {fiasHouseCodes: ["fias-house"], eligible: true,
+      meetingTypes: ["OWNERS"], questionTypeCodes: ["12.1", "15.1"], decisionIsMade: true});
+  }
+  assert.equal(writes(f.calls).length, 0);
+});
 
 test("voting service failure preserves fees and their basis but never authorizes a write", async () => {
   const data = {title: "VtRuntimeException", exception: {stackTrace: ["internal"]}};
