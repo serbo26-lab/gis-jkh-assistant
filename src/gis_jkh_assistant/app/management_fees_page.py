@@ -4,10 +4,10 @@ from __future__ import annotations
 import sqlite3
 from datetime import date
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout,
+    QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout,
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMessageBox,
     QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -45,6 +45,10 @@ class ManagementFeesPage(QWidget):
         self.repository, self.integration_gateway = repository, integration_gateway
         self.store = ManagementFeeStore(repository)
         self._record_id = None
+        self._saved_document = None
+        self._resort_timer = QTimer(self)
+        self._resort_timer.setSingleShot(True)
+        self._resort_timer.timeout.connect(self._resort_periods)
         self._house_id = None
         self._dirty = False
         self._has_protocols = False
@@ -333,49 +337,69 @@ class ManagementFeesPage(QWidget):
         if item.column() == 0:
             self._refresh_integration_status()
 
-    def _refresh_table(self, selected=None):
+    def _fill_record_cells(self, row, record):
+        document, remote = record["document"], record["remote"] or {}
+        state = STATUSES.get(remote.get("status", "LOCAL"), "Неизвестно")
+        if record["pending"]:
+            state += " • результат не проверен"
+        elif remote and record["dirty"]:
+            state += " • локальные правки"
+        warning = period_warning(document)
+        if warning:
+            state += " • проверьте даты"
+        values = (f"{display_date(document.get('start'))} — {display_date(document.get('end'))}",
+                  document.get("amount", ""), (protocol_label(document.get("protocol")) if document.get("protocol") else
+                  "Скан / другое основание" if remote.get("hasScanBasis") else "Протокол не выбран"),
+                  (document.get("contract") or {}).get("number", "Не выбран"), state)
+        for column, text in enumerate(values, 1):
+            cell = self.table.item(row, column)
+            if cell is None:
+                cell = QTableWidgetItem()
+                self.table.setItem(row, column, cell)
+            cell.setText(text)
+            cell.setToolTip(text + ("\n" + warning if warning else ""))
+            cell.setData(Qt.ItemDataRole.UserRole, record["id"])
+
+    def _resort_periods(self):
+        # A checkbox click changes the current row on press and toggles it on release.
+        if QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
+            self._resort_timer.start(50)
+            return
+        self._populate_table(self._record_id)
+
+    def _populate_table(self, selected):
+        self._resort_timer.stop()
         checked_ids = set(self._selected_record_ids())
         self.table.blockSignals(True)
         rows = self.store.list(self._house_id) if self._house_id else []
         self.table.setRowCount(len(rows))
         selected_row = -1
         for row, record in enumerate(rows):
-            document, remote = record["document"], record["remote"] or {}
-            state = STATUSES.get(remote.get("status", "LOCAL"), "Неизвестно")
-            if record["pending"]:
-                state += " • результат не проверен"
-            elif remote and record["dirty"]:
-                state += " • локальные правки"
-            if period_warning(document):
-                state += " • проверьте даты"
-            values = (f"{display_date(document.get('start'))} — {display_date(document.get('end'))}",
-                      document.get("amount", ""), (protocol_label(document.get("protocol")) if document.get("protocol") else
-                      "Скан / другое основание" if remote.get("hasScanBasis") else "Протокол не выбран"),
-                      (document.get("contract") or {}).get("number", "Не выбран"), state)
             check = QTableWidgetItem()
             check.setData(Qt.ItemDataRole.UserRole, record["id"])
             check.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
             check.setCheckState(Qt.CheckState.Checked if record["id"] in checked_ids else Qt.CheckState.Unchecked)
             check.setToolTip("Отметить период для массовой операции")
             self.table.setItem(row, 0, check)
-            for column, text in enumerate(values, 1):
-                cell = QTableWidgetItem(text)
-                cell.setToolTip(text + ("\n" + period_warning(document) if period_warning(document) else ""))
-                cell.setData(Qt.ItemDataRole.UserRole, record["id"])
-                self.table.setItem(row, column, cell)
+            self._fill_record_cells(row, record)
             if record["id"] == selected:
                 selected_row = row
         self.table.setCurrentCell(selected_row if selected_row >= 0 else (0 if rows else -1), 0)
         self.table.blockSignals(False)
         self.empty.setVisible(not rows)
+
+    def _refresh_table(self, selected=None):
+        self._populate_table(selected)
         item = self.table.currentItem()
         self._record_id = item.data(Qt.ItemDataRole.UserRole) if item else None
         self._show_record()
 
-    def _selection_changed(self, row, _column, old_row, _old_column):
+    def _selection_changed(self, row, _column, old_row, old_column):
+        if row == old_row:
+            return
         if not self.flush_pending_changes():
             self.table.blockSignals(True)
-            self.table.setCurrentCell(old_row, 0)
+            self.table.setCurrentCell(old_row, old_column)
             self.table.blockSignals(False)
             return
         item = self.table.item(row, 0)
@@ -412,7 +436,8 @@ class ManagementFeesPage(QWidget):
             if not self._protocol and (record["remote"] or {}).get("hasScanBasis"):
                 basis_label = "Скан протокола в ГИС; для изменения выберите протокол из реестра"
             self.protocol_text.setText(basis_label)
-        self._dirty = False
+        self._saved_document = self._document() if record else None
+        self._dirty = self._save_error = False
         self._loading = False
         self._refresh_integration_status()
 
@@ -425,7 +450,9 @@ class ManagementFeesPage(QWidget):
 
     def _edited(self, *_):
         if not self._loading and self._record_id:
-            self._dirty = True
+            self._dirty = self._document() != self._saved_document
+            if not self._dirty:
+                self._save_error = False
             self._refresh_integration_status()
 
     def _document(self):
@@ -437,15 +464,23 @@ class ManagementFeesPage(QWidget):
     def flush_pending_changes(self):
         if not self._dirty or not self._record_id:
             return True
+        document = self._document()
         try:
-            self.store.save_local(self._house_id, self._document(), self._record_id)
+            self.store.save_local(self._house_id, document, self._record_id)
         except (sqlite3.DatabaseError, ValueError) as exc:
             self._save_error = True
             QMessageBox.warning(self, "Проект не сохранён", f"{exc}\nИзменения остаются в форме. Повторите сохранение.")
             return False
         self._save_error = self._dirty = False
-        self.state_text.setText("Локально: сохранено. Данные в ГИС не изменены.")
-        self.local_button.setEnabled(False)
+        if any(document[key] != self._saved_document[key] for key in ("start", "end")):
+            self._resort_timer.start(0)
+        self._saved_document = document
+        # The current cell may already belong to the next period.
+        for row in range(self.table.rowCount()):
+            if self.table.item(row, 0).data(Qt.ItemDataRole.UserRole) == self._record_id:
+                self._fill_record_cells(row, self._record())
+                break
+        self._refresh_integration_status()
         return True
 
     def _save_local(self):
@@ -647,14 +682,22 @@ class ManagementFeesPage(QWidget):
         except (sqlite3.DatabaseError, ValueError) as exc:
             QMessageBox.warning(self, "Не удалось начать изменение", str(exc))
             return
-        self._show_record()
+        self._refresh_table(self._record_id)
         self.amount_edit.setFocus()
 
     def _cancel_edit(self):
-        if QMessageBox.question(self, "Отменить локальные правки?",
-                                "В форме будут восстановлены данные последней загрузки. Сведения в ГИС не изменятся.",
+        record = self._record()
+        if not record or record["pending"]:
+            return
+        message = ("Восстановить данные последней загрузки из ГИС? Все локальные правки этого периода будут потеряны."
+                   if record["remote"] else
+                   "Вернуть последние сохранённые значения? Локальный проект останется в программе.")
+        if QMessageBox.question(self, "Отменить локальные правки?", message,
                                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        if not record["remote"]:
+            self._show_record()
             return
         try:
             self.store.discard_local_edits(self._record_id)
@@ -769,7 +812,8 @@ class ManagementFeesPage(QWidget):
         has_contract = bool(self.contract_combo.currentData())
         self.edit_button.setVisible(bool(remote and remote["status"] == "APPROVED" and not changed))
         self.edit_button.setEnabled(supported and not pending and not busy)
-        self.cancel_edit_button.setVisible(bool(remote and changed and remote["status"] != "TERMINATED"))
+        can_discard = changed and remote["status"] != "TERMINATED" if remote else self._dirty
+        self.cancel_edit_button.setVisible(can_discard)
         self.cancel_edit_button.setEnabled(not pending and not busy)
         for field in (self.organization_combo, self.house_combo, self.table):
             field.setEnabled(not busy)
@@ -830,7 +874,8 @@ class ManagementFeesPage(QWidget):
             reason = "«Изменить…» открывает локальные правки. Сохраните их как проект новой версии или сохраните и разместите. Тариф в «Домах» не изменится."
         else:
             reason = ""
-        warning = period_warning(record["document"]) if record else ""
+        document = self._document() if self._dirty else (record or {}).get("document", {})
+        warning = period_warning(document)
         self.reason.setText("\n".join(filter(None, (reason, warning))))
         self.reason.setVisible(bool(reason or warning))
         self.load_button.setToolTip("Получить периоды и договоры выбранного дома." if connected else reason)
