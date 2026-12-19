@@ -69,9 +69,17 @@ def test_composition_commands_are_direct_and_beside_the_table(desktop):
         assert not page.composition_actions.isVisibleTo(page)
         assert page.preparation_bar.y() < page.details_card.y()
         assert page.editing_bar.geometry().bottom() < page.items_table.y()
-        left, right = page.editing_bar.groups
-        assert not left.geometry().intersects(right.geometry())
-        assert right.geometry().right() <= page.editing_bar.width()
+        assert page.items_card.geometry().bottom() < page.export_group.y()
+        assert page.export_group.geometry().bottom() < page.danger_group.y()
+        assert page.project_save_button.parentWidget() is page.export_group
+        assert page.delete_button.parentWidget() is page.danger_group
+        assert page.cancel_gis_button.parentWidget() is page.danger_group
+        page.list_selector.setFocus()
+        QTest.keyClick(page.list_selector, Qt.Key_Tab)
+        assert page.creation_toggle.hasFocus()
+        page.sync_gis_button.setFocus()
+        QTest.keyClick(page.sync_gis_button, Qt.Key_Tab)
+        assert page.delete_button.hasFocus()
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

@@ -19,7 +19,7 @@ from gis_jkh_assistant.work_planning import (
 from .monthly_commands import has_recalculation, source_months
 from .page_layouts import MONTHS, month_button_text
 from .workflow_state import MonthState, fixation_step, quality_step
-from .workflow_widgets import recommend_command, repolish, status_tone
+from .workflow_widgets import prerequisite_step, recommend_command, repolish, status_tone
 
 
 def connection_reason(page, supports) -> str:
@@ -287,8 +287,10 @@ def refresh_monthly(page, kind: str):
     key, title, action, detail, stage, done = step.key, step.title, step.action, step.detail, step.stage, step.done
     reason = ""
     if not has_context:
-        key, title, action, detail, stage, done = "context", "Выберите дом, перечень и год", "К перечням", "Для работы нужен размещённый перечень и год.", 0, frozenset()
-        page.workflow.register("context", lambda: page.workflow.navigateRequested.emit(1))
+        key, stage, done = "context", 0, frozenset()
+        title, detail, action = prerequisite_step(
+            page, "Нужен размещённый перечень", "Выберите размещённый перечень, год и месяц для работы."
+        )
     elif retry_here:
         key, title, action, detail = "resume", "Очередь остановлена", page.continue_queue_button.text(), failed_period.gis_last_error or "Проверьте причину в строке операции и повторите оставшиеся месяцы."
         reason = net_reason
@@ -338,16 +340,11 @@ def refresh_monthly(page, kind: str):
         if not any(s.month in sources for s in states):
             key, stage, title, action, detail, done = "plan", 0, "Нет плановых показателей", "К планированию", "Заполните план в разделе «Планирование». Если плана нет, фактические показатели можно внести вручную.", frozenset()
             page.workflow.register("plan", lambda: page.workflow.navigateRequested.emit(2))
-    if has_context and any(state.month in unloaded for state in states) and not filled and not retry_here:
+    if has_context and not load_reason and any(state.month in unloaded for state in states) and not filled and not retry_here:
         page.workflow.register("load", page._load_scope_from_gis)
         key, title, stage, done = "load", "Проверьте, есть ли данные в ГИС", 0, frozenset()
         action = (page.load_period_button if page._scope_is_period() else load).text()
-        detail = (
-            "Можно работать локально. Когда связь восстановится, проверьте, есть ли данные в ГИС."
-            if net_reason else
-            f"Нажмите «{action}». Если в ГИС ещё нет сведений, заполните таблицу в программе."
-        )
-        reason = load_reason
+        detail = f"Нажмите «{action}». Если в ГИС ещё нет сведений, заполните таблицу в программе."
     if quality and key == "acts":
         action = page.month_acts_button.text()
         detail = f"{detail} Откройте «{action.rstrip('…')}» и проверьте документы по работам."
@@ -477,8 +474,11 @@ def refresh_planning(page):
         page.distribute_button.setEnabled(False)
         page.clear_button.setEnabled(False)
         page.publish_button.setEnabled(False)
-        page.workflow.register("context", lambda: page.workflow.navigateRequested.emit(1))
-        page.workflow.show_step(0, "Нужен размещённый перечень", "Выберите перечень и год, чтобы открыть план.", "context", "К перечням")
+        title, detail, action = prerequisite_step(
+            page, "Нужен размещённый перечень", "Выберите размещённый перечень и год, чтобы открыть план."
+        )
+        page.workflow.show_step(0, title, detail, "context", action,
+                                reason="Дождитесь завершения операции." if locked else "")
         if not locked:
             page.plan_status.setText("План ещё не выбран")
         return
@@ -513,7 +513,7 @@ def refresh_planning(page):
         key, stage, title, action, detail, done = None, 0, "Исторический план", "", "Загрузите план из ГИС, чтобы сверить его с сохранёнными данными.", set()
     elif placed:
         key, stage, title, action, detail, done = "next", 3, "План размещён в ГИС", "К фиксации", "Следующий этап — фактические показатели по месяцам.", {0, 1, 2, 3}
-    elif not filled and not plan.gis_last_sync_at and not saved and not page.repository.get_setting(f"ui.remote_probe.plan.{plan.id}"):
+    elif not filled and not load_reason and not plan.gis_last_sync_at and not saved and not page.repository.get_setting(f"ui.remote_probe.plan.{plan.id}"):
         key, stage, title, action, detail, done = "load", 0, "План за этот год не загружен", "Загрузить план года", "Нажмите «Загрузить план года из ГИС». Если плана ещё нет, заполните таблицу вручную или нажмите «Автораспределить».", set()
     elif not filled:
         key, stage, title, action, detail, done = "fill", 1, "Заполните план на год", "Автораспределить", "Нажмите «Автораспределить» или укажите количество работ в ячейках нужных месяцев.", {0}
@@ -522,14 +522,14 @@ def refresh_planning(page):
     blocking = publish_reason if key == "publish" else load_reason if key == "load" else ""
     if historical:
         blocking = reason
-    if key == "load":
+    if key == "load" and not distributable:
+        detail = "Нажмите «Загрузить план года из ГИС». Если плана ещё нет, заполните таблицу вручную."
+    if key == "fill":
+        if not distributable:
+            key, action = None, ""
+            detail = "Для распределения нужно целое количество работ в перечне. Заполните план вручную."
         if load_reason:
-            detail = "План можно заполнить локально. Прежде чем отправлять его в ГИС, проверьте, есть ли там план за этот год."
-        elif not distributable:
-            detail = "Нажмите «Загрузить план года из ГИС». Если плана ещё нет, заполните таблицу вручную."
-    if key == "fill" and not distributable:
-        key, action = None, ""
-        detail = "Для распределения нужно целое количество работ в перечне. Заполните план вручную."
+            detail += " Перед отправкой проверьте, есть ли в ГИС план за этот год."
     if locked:
         blocking = "Дождитесь завершения текущей операции."
     page.workflow.show_step(stage, title, detail, key, action, reason=blocking, done=done)

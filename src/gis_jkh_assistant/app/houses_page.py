@@ -9,7 +9,7 @@ from datetime import date, datetime
 from collections import defaultdict
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -249,6 +249,7 @@ class HousesPage(QWidget):
         left.setObjectName("Card")
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(12, 12, 12, 12)
+        self._search_organization_id = None
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("Поиск по адресу")
         self.search_edit.textChanged.connect(self.refresh_houses)
@@ -559,6 +560,10 @@ class HousesPage(QWidget):
 
     def refresh_houses(self) -> None:
         organization_id = self.organization_combo.currentData()
+        if organization_id != self._search_organization_id:
+            self._search_organization_id = organization_id
+            with QSignalBlocker(self.search_edit):
+                self.search_edit.clear()
         selected_id = self._current_house_id
         self.house_list.blockSignals(True)
         self.house_list.clear()
@@ -1882,6 +1887,10 @@ class HousesPage(QWidget):
             )
             return
         self._current_house_id = house.id
+        search = self.search_edit.text().strip()
+        if search and not any(item.id == house.id for item in self.repository.list_houses(organization_id, search)):
+            with QSignalBlocker(self.search_edit):
+                self.search_edit.clear()
         self.refresh_houses()
 
     def _delete_house(self) -> None:

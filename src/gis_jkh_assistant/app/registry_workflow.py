@@ -14,6 +14,8 @@ from gis_jkh_assistant.gis_integration.organization_context import (
     MIN_ORGANIZATION_ROUTING_HELPER_VERSION, helper_supports_organization_routing,
 )
 
+from .workflow_widgets import prerequisite_step
+
 
 def work_list_fingerprint(page, work_list_id: str) -> str:
     """Track the actual composition and period, ignoring server metadata changes."""
@@ -184,14 +186,12 @@ def refresh_work_lists(page) -> None:
     house = page.repository.get_house(house_id) if house_id else None
     pending = bool(getattr(page, "has_pending_save_error", lambda: False)())
     busy = bool(page._integration_busy or getattr(page, "_workflow_busy", False) or pending)
-    for widget in (
-        page.organization_combo,
-        page.house_combo,
-        page.registry_combo,
-        page.year_spin,
-        page.template_combo,
-    ):
-        widget.setEnabled(not busy)
+    for widget in (page.organization_combo, page.house_combo, page.registry_combo, page.work_lists):
+        widget.setEnabled(not busy and widget.count() > 0)
+    page.year_spin.setEnabled(not busy and bool(house))
+    page.template_combo.setEnabled(not busy and bool(house) and page.template_combo.count() > 1)
+    for group in (page.details_card, page.export_group, page.danger_group):
+        group.setVisible(bool(work_list))
     connection = _connection_reason(page)
     remote_reason = "Сначала повторите локальное сохранение." if pending else "Дождитесь завершения текущей операции." if busy else connection
     if not remote_reason and (not house or not house.house_object_guid):
@@ -202,10 +202,20 @@ def refresh_work_lists(page) -> None:
     page.sync_gis_button.setToolTip(remote_reason or "Проверить текущее состояние выбранного перечня в ГИС ЖКХ.")
     status = str(work_list.gis_status or "").upper() if work_list else ""
     editable = bool(work_list and status in {"", "NOT_FOUND", "CANCELLED", "DRAFT"})
-    for button in (page.create_button, page.creation_toggle):
-        button.setEnabled(bool(house) and not busy)
+    page.creation_toggle.setEnabled(bool(house) and not busy)
     page.templates_button.setEnabled(bool(page.organization_combo.currentData()) and not busy)
-    page.create_from_current_button.setEnabled(bool(work_list) and not busy)
+    from_template = bool(page.template_combo.currentData())
+    cached = bool(connection and (editable or from_template) and page._cached_directory())
+    template_blocked = from_template and bool(connection) and not cached
+    template_reason = "Для шаблона нужен справочник работ. Подключите помощник или выберите «Без шаблона»." if template_blocked else ""
+    page.create_button.setEnabled(bool(house) and not busy and not template_blocked)
+    page.create_button.setToolTip(template_reason)
+    page.create_from_current_button.setEnabled(bool(work_list) and not busy and not from_template)
+    page.create_from_current_button.setToolTip(
+        "Выберите «Без шаблона», чтобы копировать выделенный перечень без шаблона." if from_template else
+        "Скопировать состав выбранного перечня на указанный выше год." if work_list else
+        "Сначала выберите исходный перечень."
+    )
     page.delete_button.setEnabled(bool(work_list) and not busy)
     page.export_button.setEnabled(bool(work_list) and not busy)
     has_rows = bool(work_list and page.items_table.rowCount())
@@ -229,9 +239,9 @@ def refresh_work_lists(page) -> None:
         for widget in (page.items_table, page.start_month, page.start_year, page.end_month, page.end_year):
             widget.setEnabled(True)
     for widget in (page.add_works_button, page.replace_from_template_button):
-        widget.setEnabled(editable and not busy and (bool(page._cached_directory()) or not connection))
+        widget.setEnabled(editable and not busy and (cached or not connection))
         widget.setToolTip(
-            connection or "Работы проверяются по актуальному справочнику УО в ГИС ЖКХ."
+            "Используется сохранённый справочник УО." if cached else connection or "Работы проверяются по актуальному справочнику УО в ГИС ЖКХ."
         )
     page.cancel_gis_button.setVisible(status == "APPROVED")
     page.cancel_gis_button.setEnabled(page.cancel_gis_button.isEnabled() and not busy)
@@ -265,32 +275,30 @@ def refresh_work_lists(page) -> None:
         if work_list
         else "Выберите существующий перечень или создайте новый."
     )
+    if not house:
+        title, detail, action = prerequisite_step(page, "", "")
+        page.workflow.show_step(0, title, detail, "context", action,
+                                reason="Дождитесь завершения операции." if busy else "")
+        return
     if page.creation_toggle.isChecked():
         page.workflow.show_step(
             0,
             "Создание нового перечня",
-            "Укажите год и начальный состав в карточке ниже.",
+            "Укажите год. Создайте перечень с нуля, по шаблону или скопируйте выбранный.",
             "create",
             "Создать перечень",
-            reason=""
-            if house and not busy
-            else "Выберите дом для нового перечня."
-            if not house
-            else "Дождитесь завершения операции.",
+            reason="Дождитесь завершения операции." if busy else template_reason,
         )
         return
     if work_list is None:
+        existing = page.work_lists.count() > 0
         page.workflow.show_step(
-            0,
-            "Выберите перечень дома",
-            "Выберите период в таблице. Если перечня нет, нажмите «Загрузить перечни дома» или «Новый перечень».",
-            None,
-            "Выберите перечень в списке",
-            reason=""
-            if house and not busy
-            else "Сначала выберите управляющую организацию и дом."
-            if not house
-            else "Дождитесь завершения операции.",
+            0, "Выберите период перечня" if existing else "Создайте перечень дома" if remote_reason else "Загрузите или создайте перечень дома",
+            "Выберите период в таблице." if existing else
+            "Нажмите «Новый перечень», чтобы указать год и начальный состав." if remote_reason else
+            "Нажмите «Загрузить перечни дома» или «Новый перечень».",
+            None if existing else "new", "" if existing else "Новый перечень",
+            reason="Дождитесь завершения операции." if busy else "",
         )
         return
     historical = (work_list.end_year, work_list.end_month) < (date.today().year, date.today().month)
@@ -346,7 +354,7 @@ def refresh_work_lists(page) -> None:
                 "Нажмите «Добавить работу», выберите работы из справочника УО и заполните таблицу.",
                 "add",
                 "Добавить работу",
-                reason=connection or ("Дождитесь завершения операции." if busy else ""),
+                reason="Дождитесь завершения операции." if busy else "" if cached else connection,
             )
         elif not checked:
             page.workflow.show_step(
@@ -388,8 +396,8 @@ def refresh_houses(page) -> None:
         or page._bulk_worker_running()
         or getattr(page, "_workflow_busy", False)
     )
-    for widget in (page.organization_combo, page.house_list, page.search_edit):
-        widget.setEnabled(not busy)
+    page.organization_combo.setEnabled(not busy and page.organization_combo.count() > 0)
+    page.house_list.setEnabled(not busy and page.house_list.count() > 0)
     page.card_widget.setEnabled(not busy and bool(house))
     connection = _connection_reason(page)
     ready = bool(organization_id and not busy and not connection)
@@ -397,6 +405,7 @@ def refresh_houses(page) -> None:
     page.add_house_button.setEnabled(bool(organization_id) and not busy)
     page.gis_actions_button.setEnabled(ready)
     houses = page.repository.list_houses(organization_id) if organization_id else []
+    page.search_edit.setEnabled(not busy and bool(houses or page.search_edit.text()))
     has_linked = any(item.house_object_guid for item in houses)
     unavailable = ("Дождитесь завершения операции." if busy else
                    "Сначала выберите организацию в разделе «УО»." if not organization_id else connection)
@@ -452,9 +461,11 @@ def refresh_houses(page) -> None:
         searching = bool(page.search_edit.text().strip())
         page.workflow.show_step(
             1,
-            "Поиск не дал результатов" if searching else "Загрузите реестр домов УО",
+            "Поиск не дал результатов" if searching else "Добавьте дом вручную или из XLSX" if connection else "Загрузите реестр домов УО",
             "Измените адрес в поиске."
             if searching
+            else "Нажмите «Добавить дом вручную» или «Импортировать дома из XLSX…» под списком домов."
+            if connection
             else "Нажмите «Загрузить дома», чтобы получить список из ГИС. Отдельный дом можно добавить вручную.",
             "reset_search" if searching else "load",
             "Сбросить поиск" if searching else "Загрузить дома из ГИС",

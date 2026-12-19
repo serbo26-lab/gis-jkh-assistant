@@ -112,13 +112,13 @@ class ManagementFeesPage(QWidget):
                               (self.bulk_save_approve_button, "upload-cloud")):
             set_button_icon(button, glyph)
             button.setProperty("compactCommand", True)
-        for button in (self.new_button, self.bulk_generate_button, self.bulk_amend_button):
+        for button in (self.new_button, self.bulk_generate_button):
             self.preparation_group.actions.addWidget(button)
         body.addWidget(self.preparation_group)
         for button in (self.bulk_save_button, self.bulk_approve_button, self.bulk_save_approve_button):
             self.bulk_group.actions.addWidget(button)
         self.periods_card = SectionCard("Периоды размера платы")
-        for control in (self.select_all_button, self.clear_selection_button, self.selection_count):
+        for control in (self.select_all_button, self.clear_selection_button, self.selection_count, self.bulk_amend_button):
             self.periods_card.actions.addWidget(control)
         self.operation_status = OperationStatus()
         self.operation_status.hide()
@@ -151,11 +151,11 @@ class ManagementFeesPage(QWidget):
         self._select_all_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._select_all_shortcut.activated.connect(lambda: self._check_all(True))
         self.table.setMinimumHeight(195)
-        self.periods_card.body.addWidget(self.table, 1)
-        body.addWidget(self.periods_card, 1)
-        self.empty = QLabel("Загрузите сведения из ГИС или создайте проект из тарифа, заполненного в разделе «Дома».")
+        self.empty = QLabel()
         self.empty.setWordWrap(True)
         self.periods_card.body.addWidget(self.empty)
+        self.periods_card.body.addWidget(self.table, 1)
+        body.addWidget(self.periods_card, 1)
         body.addWidget(self.bulk_group)
         body.addWidget(self.operation_status)
         body.addWidget(self.queue_group)
@@ -261,7 +261,7 @@ class ManagementFeesPage(QWidget):
         self.queue_continue_button.clicked.connect(self._resume_bulk)
         self.queue_results_button.clicked.connect(self._show_queue_results)
         focus_order = (self.house_combo, self.load_button, self.new_button, self.bulk_generate_button,
-                       self.bulk_amend_button, self.select_all_button, self.clear_selection_button,
+                       self.select_all_button, self.clear_selection_button, self.bulk_amend_button,
                        self.table, self.bulk_save_button, self.bulk_approve_button, self.bulk_save_approve_button,
                        self.queue_stop_button, self.queue_continue_button, self.queue_results_button,
                        self.contract_combo, self.start_edit, self.end_edit, self.amount_edit,
@@ -792,22 +792,32 @@ class ManagementFeesPage(QWidget):
         can_discard = changed and remote["status"] != "TERMINATED" if remote else self._dirty
         self.cancel_edit_button.setVisible(can_discard)
         self.cancel_edit_button.setEnabled(not pending and not busy)
-        for field in (self.organization_combo, self.house_combo, self.table):
-            field.setEnabled(not busy)
-        for field in (self.contract_combo, self.start_edit, self.end_edit, self.amount_edit):
+        for combo in (self.organization_combo, self.house_combo):
+            combo.setEnabled(not busy and combo.count() > 0)
+        self.table.setEnabled(not busy and self.table.rowCount() > 0)
+        for field in (self.start_edit, self.end_edit, self.amount_edit):
             field.setEnabled(editable and not busy)
         # A server project belongs to its original contract; editing cannot move it.
-        self.contract_combo.setEnabled(editable and not remote and not busy)
+        contracts_loaded = self.contract_combo.count() > 1
+        self.contract_combo.setEnabled(editable and not remote and contracts_loaded and not busy)
+        self.contract_combo.setToolTip(
+            "Договор закреплён за записью ГИС." if remote else
+            "Для выбора договора загрузите размер платы дома из ГИС." if not contracts_loaded else ""
+        )
         available, _ = self._tariff_availability()
         for button in (self.new_button, self.bulk_generate_button):
             button.setEnabled(available and not busy)
             button.setToolTip("Использовать тарифы выбранного дома." if available else
                               "Сначала заполните тарифы в разделе «Дома»." if house else "Выберите дом.")
-        self.empty.setText(
-            "Выберите дом." if not house else
-            "Загрузите сведения из ГИС или создайте проект из тарифа дома." if available else
-            "Загрузите сведения из ГИС. Для создания проекта добавьте тариф в разделе «Дома»."
-        )
+        if not self.organization_combo.currentData():
+            hint = "Сначала добавьте или выберите организацию в разделе «УО»."
+        elif not house:
+            hint = "Добавьте дом в разделе «Дома» или выберите его в списке выше."
+        else:
+            hint = "Создайте проект из тарифа дома." if available else "Для создания проекта добавьте тариф в разделе «Дома»."
+            if connected:
+                hint = "Загрузите размер платы дома из ГИС. " + hint
+        self.empty.setText(hint)
         self.load_button.setEnabled(connected and not busy)
         annulled = bool(remote and remote.get("status") == "TERMINATED")
         self.delete_button.setText("Убрать из списка…" if annulled else "Удалить локальный проект…")
@@ -836,11 +846,11 @@ class ManagementFeesPage(QWidget):
                 text += ". Есть локальные правки. Сохраните проект в ГИС или сохраните и разместите изменения."
             self.state_text.setText(text)
         if not house:
-            reason = "Выберите УО и дом."
+            reason = ""
         elif not house.fias_house_guid:
             reason = "Для обмена нужен код ФИАС дома. Загрузите сведения о доме из ГИС."
         elif not status or not status.gis_page_ready:
-            reason = "Для обмена откройте личный кабинет нужной УО с включённым помощником. Локальный проект можно подготовить сейчас."
+            reason = "Для обмена откройте личный кабинет нужной УО с включённым помощником."
         elif not helper_supports_fees(status.helper_version):
             reason = "Для этого раздела обновите браузерный помощник до версии 0.1.34 или новее."
         elif remote and remote["status"] == "TERMINATED":

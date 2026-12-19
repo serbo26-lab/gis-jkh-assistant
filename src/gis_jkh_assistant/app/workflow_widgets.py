@@ -496,6 +496,22 @@ class HelpToggle(QPushButton):
         return size
 
 
+def prerequisite_step(page, title, detail):
+    """Navigate to the earliest missing prerequisite, even on a fresh profile."""
+    if not page.organization_combo.currentData():
+        target, action = -1, "К разделу «УО»"
+        title, detail = "Добавьте управляющую организацию", "Получите УО из ГИС ЖКХ или добавьте её вручную."
+    elif not page.house_combo.currentData():
+        target, action = 0, "К домам"
+        title, detail = "Выберите или добавьте дом", "В разделе «Дома» можно загрузить дома из ГИС ЖКХ, импортировать из XLSX или добавить вручную."
+    else:
+        target, action = 1, "К перечням"
+    if hasattr(page, "empty_hint"):
+        page.empty_hint.setText(detail)
+    page.workflow.register("context", lambda: page.workflow.navigateRequested.emit(target))
+    return title, detail, action
+
+
 class WorkflowPanel(QFrame):
     """Lifecycle plus one recommended action, with an inline blocking reason."""
     navigateRequested = Signal(int)
