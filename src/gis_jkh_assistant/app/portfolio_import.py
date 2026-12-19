@@ -139,7 +139,7 @@ def apply_job(repository, store, job, remote):
     """Recheck local changes when the response arrives; apply one atomic unit."""
     if job.kind == "fees":
         from gis_jkh_assistant.database.house_fee_tariffs import conflicting_periods, save_snapshot
-        from gis_jkh_assistant.management_fees import ManagementFeeStore, document_from_remote, period_warning
+        from gis_jkh_assistant.management_fees import ManagementFeeStore, document_from_remote, fee_import_warning, period_warning
         with repository.connection.atomic():
             house = repository.get_house(job.house_id)
             if not house or house.organization_id != job.organization_id or house.fias_house_guid != job.fias:
@@ -162,11 +162,9 @@ def apply_job(repository, store, job, remote):
         if warnings:
             job.state = "review"
             job.detail += f" Периодов вне срока управления: {warnings}. Они загружены в раздел сведений о плате для исправления; в расчёт тарифов не включены."
-        if remote.get("contractErrors"):
+        if warning := fee_import_warning(remote):
             job.state = "review"
-            job.detail += " Частичная загрузка. " + "; ".join(
-                f"Договор № {item.get('number', 'без номера')}: {item.get('message', 'не прочитан')}"
-                for item in remote["contractErrors"])
+            job.detail += warning
         return
     if not isinstance(remote, dict) or not isinstance(remote.get("found"), bool):
         raise ValueError("Некорректный ответ ГИС: отсутствует признак found.")

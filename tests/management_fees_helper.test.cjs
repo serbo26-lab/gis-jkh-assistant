@@ -31,7 +31,10 @@ function fixture(options = {}) {
     const contracts = options.contracts || [contractDto];
     if (url.endsWith("/documents/search")) return {data: contracts.map(c => ({...c, managementOrgOgrn: org.ogrn, totalCount: contracts.length}))};
     if (url.includes("/managements/versions/")) return {data: contracts.find(c => url.endsWith(c.versionInfoDTO.guid))};
-    if (url.includes("/protocol/search-lite")) return {data: options.protocolPage || {items: state.protocols, total: state.protocols.length}};
+    if (url.includes("/protocol/search-lite")) {
+      if (options.protocolError) throw {config, ...options.protocolError};
+      return {data: options.protocolPage || {items: state.protocols, total: state.protocols.length}};
+    }
     if (url.startsWith(base + "/search;")) {
       if (options.feeLists?.[config.data.agreementRootGuid]) return {data: options.feeLists[config.data.agreementRootGuid]};
       const records = state.records.filter(r => r.agreementRootGuid === config.data.agreementRootGuid);
@@ -117,6 +120,32 @@ for (const oldResponse of [{items: null, totalCount: 0}, {totalCount: "0"}, {unk
     assert.match(protocolsCall.headers["State-GUID"], /contract-version/);
   });
 }
+
+test("voting service failure preserves fees and their basis but never authorizes a write", async () => {
+  const data = {title: "VtRuntimeException", exception: {stackTrace: ["internal"]}};
+  for (const protocolError of [{status: 400, data}, {status: 500, data: JSON.stringify(data)}, {status: 503}]) {
+    const f = fixture({protocolError, records: [remote({status: "APPROVED"})]});
+    const reply = await f.run("load_management_fees");
+    assert.equal(reply.ok, true, reply.error);
+    assert.equal(reply.result.protocolsUnavailable, true);
+    assert.deepEqual(reply.result.protocols, []);
+    assert.equal(reply.result.records[0].record.ownerVotingList[0].votingGuid, protocol.votingGuid);
+    for (const type of ["load_fee_protocols", "save_management_fee_project", "save_and_approve_management_fee"]) {
+      const failed = await f.run(type);
+      assert.equal(failed.ok, false);
+      assert.match(failed.error, /список протоколов/);
+      assert.doesNotMatch(failed.error, /stackTrace|VtRuntimeException/);
+    }
+    assert.equal(writes(f.calls).length, 0);
+  }
+});
+
+test("a rejected session during protocol lookup still fails the import", async () => {
+  for (const status of [401, 403]) {
+    const f = fixture({protocolError: {status, data: "Access denied"}});
+    assert.equal((await f.run("load_management_fees")).ok, false);
+  }
+});
 
 test("absent fee list with absent count is not reported as an empty successful import", async () => {
   const f = fixture({feeLists: {"contract-root": {items: null}}});

@@ -1690,6 +1690,10 @@ class WorkListsPage(QWidget):
             )
 
             if not preview.new_rows and not preview.linked_rows:
+                self.operation_status.outcome(
+                    "Нет перечней для загрузки. Локальные данные сохранены.",
+                    tone="warning" if preview.conflicts or preview.unmatched else "muted",
+                )
                 details = ""
                 if preview.conflicts:
                     details = "\n\n" + "\n".join(preview.conflicts[:3])
@@ -1708,6 +1712,7 @@ class WorkListsPage(QWidget):
                 "Существующие локальные перечни автоматически не перезаписываются.",
             )
             if answer != QMessageBox.StandardButton.Yes:
+                self.operation_status.outcome("Загрузка перечней отменена. Локальные данные сохранены.")
                 return
 
             applied = apply_gis_work_list_sync(self.repository, preview)
@@ -1718,6 +1723,10 @@ class WorkListsPage(QWidget):
                 f"Добавлено перечней: {applied.imported}\n"
                 f"Обновлено статусов: {applied.updated}\n"
                 f"Конфликтов пропущено: {len(preview.conflicts)}"
+            )
+            self.operation_status.outcome(
+                result_text.replace("\n", ". ") + (f". Ошибок: {len(applied.errors)}" if applied.errors else ""),
+                tone="warning" if applied.errors or preview.conflicts or preview.unmatched else "success",
             )
             if applied.errors:
                 result_text += (

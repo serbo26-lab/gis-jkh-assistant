@@ -32,6 +32,22 @@ def intervals(repo, house_id):
             for item in repo.list_effective_house_tariffs(house_id)]
 
 
+def test_protocol_outage_keeps_cached_options_and_imports_actual_fees(store):
+    fee_store, house_id = store
+    cached = fees.context()
+    cached["protocols"].append(dict(fees.PROTOCOL, fiasHouseCodes=["other-house"]))
+    fee_store.import_remote(house_id, cached)
+    partial = dict(fees.context(placed()), protocols=[], protocolsUnavailable=True)
+    job = apply(fee_store, house_id, partial)
+    assert job.state == "review" and "протоколов ОСС не обновлён" in job.detail
+    assert fee_store.context(house_id)["protocols"] == [fees.PROTOCOL]
+    assert fee_store.list(house_id)[0]["document"]["protocol"]["votingGuid"] == fees.PROTOCOL["votingGuid"]
+    assert fee_store.repository.list_effective_house_tariffs(house_id)[0].amount == "15.12"
+    job = apply(fee_store, house_id, dict(fees.context(placed()), protocols=[]))
+    assert job.state == "loaded"
+    assert fee_store.context(house_id)["protocols"] == []
+
+
 def test_import_reads_only_placed_fees_and_keeps_basis_and_local_projects(store):
     fee_store, house_id = store
     repo = fee_store.repository

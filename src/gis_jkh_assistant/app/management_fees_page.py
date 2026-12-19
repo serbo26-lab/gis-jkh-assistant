@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from gis_jkh_assistant.management_fees import (
-    ManagementFeeStore, STATUSES, can_edit_remote, helper_supports_fees, period_warning, validate_document,
+    ManagementFeeStore, STATUSES, can_edit_remote, fee_import_warning, helper_supports_fees, period_warning, validate_document,
 )
 from gis_jkh_assistant.fee_bulk import transfer_reason
 from gis_jkh_assistant.gis_integration import IntegrationError
@@ -589,16 +589,15 @@ class ManagementFeesPage(QWidget):
         preserved = self.store.import_remote(self._house_id, result)
         self._refresh_table(selected)
         pending = any(row["pending"] for row in self.store.list(self._house_id))
-        message = f"Загружено договоров: {len(result['contracts'])}, сведений о плате: {len(result['records'])}, протоколов: {len(result['protocols'])}."
+        message = f"Загружено договоров: {len(result['contracts'])}, сведений о плате: {len(result['records'])}."
+        if not result.get("protocolsUnavailable"):
+            message += f" Протоколов: {len(result['protocols'])}."
         if preserved:
             message += f" Локальные правки аннулированных сведений сохранены отдельными локальными проектами: {preserved}."
         if pending:
             message += " Результат прежней отправки ещё не установлен. Проверьте сведения в личном кабинете; повторная отправка заблокирована."
-        errors = result.get("contractErrors") or []
-        if errors:
-            message += " Частичная загрузка: " + "; ".join(
-                f"договор № {item.get('number', 'без номера')}: {item.get('message', 'не прочитан')}" for item in errors)
-        self.operation_status.outcome(message, tone="warning" if pending or errors else "success")
+        warning = fee_import_warning(result)
+        self.operation_status.outcome(message + warning, tone="warning" if pending or warning else "success")
 
     def _load_protocols(self):
         if not self.flush_pending_changes():

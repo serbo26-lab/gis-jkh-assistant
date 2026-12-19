@@ -10,7 +10,7 @@ const KEEP_ALIVE_TAB_TIMEOUT_MS = 25 * 1000;
 const KEEP_ALIVE_CONCURRENCY = 3;
 const ORGANIZATION_PROBE_TIMEOUT_MS = 20 * 1000;
 const KEEP_ALIVE_ALARM = "gis-jkh-session-keepalive";
-const HELPER_CODE_VERSION = "0.1.38";
+const HELPER_CODE_VERSION = "0.1.39";
 // Only the wizard replaces this marker. Raw and legacy copies stay manual.
 const HELPER_INSTALLATION = "";
 let reloadAttempted = false;
@@ -2626,12 +2626,35 @@ async function runGisCommand(command) {
           (total === 0 && items.length) || (total > 0 && !items.length)) throw new Error(message);
       return {items, total};
     }
+    class ProtocolServiceError extends Error {
+      constructor() {
+        super("ГИС не вернула список протоколов ОСС. Повторите загрузку позже.");
+      }
+    }
+
+    async function feeProtocolPage(payload, contract, page) {
+      const url = `/voting/api/rest/services/protocol/search-lite;page=${page};itemsPerPage=10`;
+      try {
+        return await request("POST", url, {fiasHouseCodes: [payload.fiasHouseGuid], eligible: true,
+          meetingTypes: ["OWNERS"], questionTypeCodes: ["12.1", "15.1"], decisionIsMade: true}, feeState(contract));
+      } catch (error) {
+        // A failed session or organization check must still stop the entire operation.
+        if (error?.status === 401 || error?.status === 403) throw error;
+        let body = error?.data;
+        if (typeof body === "string") {
+          try { body = JSON.parse(body); } catch { /* Non-JSON gateway error. */ }
+        }
+        if (body?.title === "VtRuntimeException" || (error?.config?.url === url && error.status >= 500)) {
+          throw new ProtocolServiceError();
+        }
+        throw error;
+      }
+    }
+
     async function feeProtocols(payload, contract) {
       const result = [];
       for (let page = 1; page <= 1000; page++) {
-        const response = await request("POST", `/voting/api/rest/services/protocol/search-lite;page=${page};itemsPerPage=10`,
-          {fiasHouseCodes: [payload.fiasHouseGuid], eligible: true, meetingTypes: ["OWNERS"],
-           questionTypeCodes: ["12.1", "15.1"], decisionIsMade: true}, feeState(contract));
+        const response = await feeProtocolPage(payload, contract, page);
         const {items, total} = feePage(response, "total", "Не удалось прочитать список протоколов ГИС.");
         for (const item of items) {
           if (!item.cancelled && item.eligible && item.meetingType === "OWNERS" &&
@@ -2731,8 +2754,16 @@ async function runGisCommand(command) {
           throw new Error(contractErrors.map(item => `Договор № ${item.number}: ${item.message}`).join("; "));
         }
         const protocolContract = contracts.find(item => item.status !== "TERMINATED") || contracts[0];
-        const protocols = protocolContract ? await feeProtocols(payload, protocolContract) : [];
-        return {contracts, protocols, records, contractErrors};
+        const result = {contracts, records, contractErrors, protocols: []};
+        if (protocolContract) {
+          try {
+            result.protocols = await feeProtocols(payload, protocolContract);
+          } catch (error) {
+            if (!(error instanceof ProtocolServiceError)) throw error;
+            result.protocolsUnavailable = true;
+          }
+        }
+        return result;
       }
       const contract = await feeContract(payload);
       if (type === "load_fee_protocols") return {protocols: await feeProtocols(payload, contract)};
