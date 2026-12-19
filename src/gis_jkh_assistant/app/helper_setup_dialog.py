@@ -16,9 +16,10 @@ from PySide6.QtWidgets import (
 )
 
 from gis_jkh_assistant.browser.helper_installation import (
-    detect_browsers, open_extensions_page, prepare_helper, prepare_helper_near_program,
+    detect_browsers, open_extensions_page, prepare_helper_near_program,
     read_bundle, reveal_helper_folder, verify_installation,
 )
+from gis_jkh_assistant.browser.helper_update import prepare_managed, verify_managed, version_parts
 from gis_jkh_assistant.browser.extensions_navigation import start_extensions_navigation
 from gis_jkh_assistant.gis_integration.organization_context import (
     MIN_ORGANIZATION_ROUTING_HELPER_VERSION, helper_supports_organization_routing,
@@ -49,6 +50,10 @@ def connection_checks(status, bundle_version: str, *, waited: bool = False):
             status.error or "Закройте мастер и перезапустите программу."
         )
         return (connection, "danger"), version_unknown, tab_unknown
+    if status.helper_update_error and not status.helper_connected:
+        return (status.helper_update_error, "danger"), version_unknown, tab_unknown
+    if status.helper_reloading and not status.helper_connected:
+        return ("Помощник перезагружается. Ожидаем подключения.", "neutral"), version_unknown, tab_unknown
     if not status.helper_connected:
         connection = "Связь с программой: " + (
             "подключение пока не обнаружено. " if waited else "ожидается помощник. "
@@ -71,10 +76,26 @@ def connection_checks(status, bundle_version: str, *, waited: bool = False):
             f"ожидается {bundle_version}. Загрузите подготовленную папку.",
             "danger",
         )
+    elif status.managed_helper is True and version != bundle_version:
+        version_check = (
+            f"Версия помощника: {version}. Файлы {bundle_version} готовы. "
+            "Если версия не меняется, перезагрузите расширение в браузере.",
+            "neutral" if not waited else "danger",
+        )
     elif version != bundle_version:
+        try:
+            newer = version_parts(version) > version_parts(bundle_version)
+        except ValueError:
+            newer = False
+        instruction = "Установлена более новая версия. Проверьте версию программы." if newer else "Загрузите подготовленную папку."
         version_check = (
             f"Версия помощника: {version} — не совпадает с ожидаемой {bundle_version}. "
-            "Загрузите подготовленную папку.",
+            + instruction,
+            "danger",
+        )
+    elif status.managed_helper is False and status.prepared_version:
+        version_check = (
+            f"Версия помощника: {version}. Для автообновления отключите старую копию и подключите папку из мастера.",
             "danger",
         )
     else:
@@ -200,8 +221,9 @@ class HelperSetupDialog(QDialog):
     def _selection_page(self):
         body = self._page()
         body.addWidget(self._label(
-            "Программа подготовит файлы помощника. Вы добавите их в браузере и проверите связь. "
-            "Скачивать и распаковывать расширение самостоятельно не нужно."
+            "Один раз подключите папку из мастера. При запуске новой версии программы "
+            "помощник обновится в этой же папке. Если раньше вы выбирали папку рядом с EXE, "
+            "отключите старую копию в браузере."
         ))
         browser_label = QLabel("&Браузер")
         self.browser_combo = QComboBox()
@@ -283,7 +305,7 @@ class HelperSetupDialog(QDialog):
         self._actions(body, self.open_folder, self.copy_path)
         body.addWidget(self._label(
             "Выберите именно папку помощника, а не файл manifest.json. "
-            "Не перемещайте её после установки: браузер продолжит использовать эти файлы.", muted=True,
+            "Сохраните папку на месте. Для последующих обновлений оставьте режим разработчика включённым.", muted=True,
         ))
         self.yandex_notice = self._label(
             "Яндекс может отключить расширение после установки или перезапуска браузера. "
@@ -291,8 +313,8 @@ class HelperSetupDialog(QDialog):
         )
         body.addWidget(self.yandex_notice)
         body.addWidget(self._label(
-            "Если помощник уже установлен из другой папки, отключите прежнюю копию "
-            "и подключите эту. Перезагрузка прежней копии не заменяет её файлы.", muted=True,
+            "При переходе со старой версии отключите прежнюю копию и подключите эту папку. "
+            "Если эта папка уже подключена, перейдите к проверке связи.", muted=True,
         ))
         self.feedback = self._label("", muted=True)
         body.addWidget(self.feedback)
@@ -390,13 +412,16 @@ class HelperSetupDialog(QDialog):
         self._browser_changed()
 
     def _prepare_files(self):
-        if self.root is not None:
-            # Explicit test/legacy destination keeps the isolated versioned layout.
-            return prepare_helper(self.bundle, self.root)
-        try:
+        if self.selected_directory is not None:
             return prepare_helper_near_program(self.bundle, self.selected_directory)
+        try:
+            path = prepare_managed(self.bundle, self.root)
+            installation = verify_managed(path, self.bundle)
+            if hasattr(self.gateway, "configure_helper"):
+                self.gateway.configure_helper(installation)
+            return path
         except OSError:
-            if self.selected_directory is not None:
+            if self.root is not None:
                 raise
             chosen = QFileDialog.getExistingDirectory(
                 self, "Выберите доступную папку для помощника",
@@ -404,7 +429,7 @@ class HelperSetupDialog(QDialog):
             )
             if not chosen:
                 raise PermissionError(
-                    "Папка программы защищена от записи. Выберите доступное место "
+                    "Постоянная папка недоступна. Выберите доступное место "
                     "для папки browser-extension."
                 ) from None
             target = Path(chosen)
@@ -432,6 +457,8 @@ class HelperSetupDialog(QDialog):
             self.path_edit.setCursorPosition(0)
             self.prepared_label.setText(f"Файлы помощника {self.bundle.version} готовы. Выберите папку «{self.prepared_path.name}».")
             self.files_status.setText(f"Файлы подготовлены: версия {self.bundle.version}.")
+            if self.selected_directory is not None:
+                self.prepared_label.setText(self.prepared_label.text() + " Для этой папки обновление выполняется вручную.")
             self._show_step(1)
         elif self._step == 1:
             if not self._revalidate_prepared():
@@ -470,7 +497,10 @@ class HelperSetupDialog(QDialog):
         try:
             if self.prepared_path is None or self.bundle is None:
                 raise ValueError("Файлы помощника ещё не подготовлены.")
-            verify_installation(self.prepared_path, self.bundle)
+            if self.selected_directory is None:
+                verify_managed(self.prepared_path, self.bundle)
+            else:
+                verify_installation(self.prepared_path, self.bundle)
         except (OSError, ValueError) as exc:
             previous_path = self.prepared_path
             self.prepared_path = None

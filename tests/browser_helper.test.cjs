@@ -15,7 +15,7 @@ const patterns = [
   "https://lk.dom.gosuslugi.ru/*"
 ];
 
-function helper(tabs, focusedWindowId = null) {
+function helper(tabs, focusedWindowId = null, script = source) {
   const queries = [];
   const executions = [];
   const context = vm.createContext({
@@ -39,9 +39,41 @@ function helper(tabs, focusedWindowId = null) {
   });
   // Start polling explicitly in dispatcher tests. An implicit bootstrap racing
   // fixture setup could otherwise consume the very command being asserted.
-  vm.runInContext(source.replace(/\r?\npollLoop\(\);\r?\n/, "\n"), context);
+  vm.runInContext(script.replace(/\r?\npollLoop\(\);\r?\n/, "\n"), context);
   return { context, queries, executions };
 }
+
+test("managed reload is idle-only, verified against local files and works without a GIS tab", async () => {
+  const script = source.replace('const HELPER_INSTALLATION = "";', 'const HELPER_INSTALLATION = "managed";');
+  const { context } = helper([], null, script);
+  let reloads = 0;
+  let receipt = { id: "another", version: "0.2.0" };
+  const greetings = [];
+  context.chrome.runtime = {
+    getURL: name => "chrome-extension://test/" + name,
+    reload: () => { reloads++; }
+  };
+  context.fetch = async (url, options) => {
+    if (url.endsWith("/hello")) {
+      greetings.push(JSON.parse(options.body));
+      return { ok: true, json: async () => ({ reloadVersion: "0.2.0" }) };
+    }
+    assert.equal(url, "chrome-extension://test/installation.json");
+    return { ok: true, json: async () => receipt };
+  };
+  await vm.runInContext("hello()", context);
+  assert.equal(greetings[0].readyForUpdate, false);
+  await vm.runInContext("pollLoop()", context);
+  assert.equal(reloads, 0);
+  assert.equal(greetings[1].helperInstallation, "managed");
+  receipt = { id: "managed", version: "0.2.0" };
+  await vm.runInContext("keepAliveInFlight = Promise.resolve(); pollLoop()", context);
+  assert.equal(reloads, 0);
+  await vm.runInContext("keepAliveInFlight = null; pollLoop()", context);
+  assert.equal(reloads, 1);
+  await vm.runInContext("pollLoop()", context);
+  assert.equal(reloads, 1);
+});
 
 test("manifest grants only the two GIS hosts and the existing local gateway", () => {
   assert.deepEqual(manifest.host_permissions, [

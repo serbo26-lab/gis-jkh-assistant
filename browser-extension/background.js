@@ -10,7 +10,10 @@ const KEEP_ALIVE_TAB_TIMEOUT_MS = 25 * 1000;
 const KEEP_ALIVE_CONCURRENCY = 3;
 const ORGANIZATION_PROBE_TIMEOUT_MS = 20 * 1000;
 const KEEP_ALIVE_ALARM = "gis-jkh-session-keepalive";
-const HELPER_CODE_VERSION = "0.1.37";
+const HELPER_CODE_VERSION = "0.1.38";
+// Only the wizard replaces this marker. Raw and legacy copies stay manual.
+const HELPER_INSTALLATION = "";
+let reloadAttempted = false;
 const organizationTabs = new Map();
 const organizationProbeRequests = new Map();
 const keepAliveTabRequests = new Map();
@@ -119,7 +122,25 @@ async function findGisTab(command = null) {
   return tabs[0];
 }
 
-async function hello() {
+async function reloadPreparedVersion(version) {
+  if (!HELPER_INSTALLATION || reloadAttempted || keepAliveInFlight ||
+      !version || version === HELPER_CODE_VERSION) return false;
+  try {
+    // The local gateway cannot supply code or a file path. Check our own
+    // unpacked resources before asking the browser to reload this extension.
+    const response = await fetch(chrome.runtime.getURL("installation.json"), { cache: "no-store" });
+    if (!response.ok) return false;
+    const receipt = await response.json();
+    if (receipt.id !== HELPER_INSTALLATION || receipt.version !== version || keepAliveInFlight) return false;
+    reloadAttempted = true;
+    chrome.runtime.reload();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function hello(poll = false) {
   try {
     const tab = await findGisTab();
     gisTabAvailable = Boolean(tab?.id);
@@ -131,6 +152,8 @@ async function hello() {
         helperInstance: HELPER_INSTANCE,
         pageUrl: tab?.url || null,
         helperVersion: HELPER_CODE_VERSION,
+        helperInstallation: HELPER_INSTALLATION || undefined,
+        readyForUpdate: Boolean(poll && HELPER_INSTALLATION && !reloadAttempted && !keepAliveInFlight),
         sessionKeepAliveEnabled: true,
         lastKeepAliveSuccessAt: lastKeepAliveSuccessMs
           ? new Date(lastKeepAliveSuccessMs).toISOString()
@@ -138,6 +161,10 @@ async function hello() {
         sessionKeepAliveError: keepAliveError
       })
     });
+    if (poll && HELPER_INSTALLATION && response.ok && !reloadAttempted) {
+      const reply = await response.json();
+      if (await reloadPreparedVersion(reply?.reloadVersion)) return false;
+    }
     return response.ok;
   } catch (_) {
     // Desktop application may be closed. This is expected.
@@ -328,7 +355,7 @@ let reconnectDelayMs = 1000;
 
 async function pollLoop() {
   try {
-    const connected = await hello();
+    const connected = await hello(true);
     if (!connected) {
       // Do not also call /next when the desktop app is closed. One failed probe
       // and a short backoff keep the extension console/network log quiet.

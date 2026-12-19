@@ -18,6 +18,7 @@ def main() -> int:
 
     repository = Repository(database_path())
     window = MainWindow(repository)
+    window.integration_gateway.update_helper()
     window.show()
     return app.exec()
 
