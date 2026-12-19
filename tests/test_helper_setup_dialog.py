@@ -99,8 +99,8 @@ def test_connection_waiting_timeout_and_gateway_exception_are_recoverable(wizard
 
 
 def test_preparation_failure_keeps_step_and_allows_retry(wizard, monkeypatch):
-    original = setup.prepare_helper
-    monkeypatch.setattr(setup, "prepare_helper", lambda *a: (_ for _ in ()).throw(PermissionError("denied")))
+    original = setup.prepare_managed
+    monkeypatch.setattr(setup, "prepare_managed", lambda *a: (_ for _ in ()).throw(PermissionError("denied")))
     dialog = wizard.dialog
     dialog.browser_combo.setCurrentIndex(0)
     QTest.mouseClick(dialog.next, Qt.MouseButton.LeftButton)
@@ -110,7 +110,7 @@ def test_preparation_failure_keeps_step_and_allows_retry(wizard, monkeypatch):
     assert dialog.errors[0].isVisible()
     assert dialog.next.isEnabled()
     assert "прежние версии сохранены" in dialog.errors[0].text()
-    monkeypatch.setattr(setup, "prepare_helper", original)
+    monkeypatch.setattr(setup, "prepare_managed", original)
     QTest.mouseClick(dialog.next, Qt.MouseButton.LeftButton)
     assert dialog._step == 1
     assert not dialog.errors[0].isVisible()
@@ -191,6 +191,18 @@ def test_status_reports_independent_local_observations(status, fragments, tones)
     assert tuple(tone for _text, tone in checks) == tones
     assert "установка завершена" not in message.lower()
     assert "авторизация успешна" not in message.lower()
+
+
+def test_wizard_only_confirms_the_managed_copy_after_reconnection():
+    version = read_bundle().version
+    ready = IntegrationStatus(True, True, True, helper_version=version, managed_helper=True, prepared_version=version)
+    assert setup.connection_checks(ready, version)[1][1] == "success"
+    manual = replace(ready, managed_helper=False)
+    assert "папку из мастера" in setup.connection_checks(manual, version)[1][0]
+    waiting = replace(ready, helper_connected=False, helper_reloading=True)
+    assert setup.connection_checks(waiting, version)[0][1] == "neutral"
+    failed = replace(waiting, helper_reloading=False, helper_update_error="Проверьте режим разработчика")
+    assert setup.connection_checks(failed, version)[0] == ("Проверьте режим разработчика", "danger")
 
 
 def test_connection_rows_refresh_success_mismatch_missing_tab_and_stale_data(wizard):
@@ -276,8 +288,8 @@ def test_connection_status_colours_are_readable_in_both_themes(wizard, theme):
 
 
 def test_settings_button_opens_single_dialog_and_reopens_status_timer(desktop, tmp_path, monkeypatch):
-    original = setup.prepare_helper_near_program
-    monkeypatch.setattr(setup, "prepare_helper_near_program",
+    original = setup.prepare_managed
+    monkeypatch.setattr(setup, "prepare_managed",
                         lambda bundle, _directory=None: original(bundle, tmp_path / "private-helper"))
     window = desktop.window
     window.navigation.setCurrentRow(7)
@@ -336,7 +348,7 @@ def test_reopen_revalidates_ready_files_without_automatic_writes(wizard, deleted
     path = dialog.prepared_path
     dialog.close()
     if deleted:
-        for name in ("manifest.json", "background.js"):
+        for name in ("manifest.json", "background.js", "installation.json"):
             (path / name).unlink()
         path.rmdir()
     else:
@@ -428,6 +440,7 @@ def test_single_exe_fallback_prompts_visible_directory(wizard, tmp_path, monkeyp
         if directory is None:
             raise PermissionError("program folder read-only")
         return original(bundle, directory)
+    monkeypatch.setattr(setup, "prepare_managed", prepare)
     monkeypatch.setattr(setup, "prepare_helper_near_program", prepare)
     monkeypatch.setattr(setup.QFileDialog, "getExistingDirectory", lambda *a: str(output))
     dialog.browser_combo.setCurrentIndex(0)
@@ -442,7 +455,7 @@ def test_single_exe_fallback_prompts_visible_directory(wizard, tmp_path, monkeyp
 def test_cancel_alternative_folder_keeps_error_visible(wizard, monkeypatch):
     dialog = wizard.dialog
     dialog.root = None
-    monkeypatch.setattr(setup, "prepare_helper_near_program",
+    monkeypatch.setattr(setup, "prepare_managed",
                         lambda *a: (_ for _ in ()).throw(PermissionError("read-only")))
     monkeypatch.setattr(setup.QFileDialog, "getExistingDirectory", lambda *a: "")
     dialog.browser_combo.setCurrentIndex(0)

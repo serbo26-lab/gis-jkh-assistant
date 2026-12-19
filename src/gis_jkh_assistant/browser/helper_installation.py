@@ -79,10 +79,14 @@ def read_bundle(archive: bytes | None = None) -> HelperBundle:
         or manifest.get("background") != {"service_worker": "background.js"}
     ):
         raise ValueError("Манифест помощника несовместим с мастером установки.")
+    return HelperBundle(version, content, content_digest(content))
+
+
+def content_digest(content: tuple[tuple[str, bytes], ...]) -> str:
     digest = hashlib.sha256()
     for name, data in content:
         digest.update(name.encode("utf-8") + b"\0" + len(data).to_bytes(8, "big") + data)
-    return HelperBundle(version, content, digest.hexdigest())
+    return digest.hexdigest()
 
 
 def installation_root() -> Path:

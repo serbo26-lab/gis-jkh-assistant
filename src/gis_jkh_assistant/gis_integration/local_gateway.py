@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from ..browser.helper_update import Installation, update_existing, version_parts
 from .organization_context import (
     MIN_ORGANIZATION_ROUTING_HELPER_VERSION, helper_supports_organization_routing,
 )
@@ -41,6 +42,10 @@ class IntegrationStatus:
     last_seen_age: float | None = None
     error: str | None = None
     browser_names: tuple[str, ...] = ()
+    managed_helper: bool | None = None
+    prepared_version: str | None = None
+    helper_update_error: str | None = None
+    helper_reloading: bool = False
 
 
 def _browser_name(user_agent: str) -> str | None:
@@ -71,13 +76,41 @@ class _GatewayState:
         self.session_keep_alive_enabled = False
         self.last_keep_alive_success_at: str | None = None
         self.session_keep_alive_error: str | None = None
+        self.installation: Installation | None = None
+        self.update_error: str | None = None
+        self.awaiting_reload: dict[str, float] = {}
         self.clients: dict[str, tuple[float, dict]] = {}
 
-    def update_hello(self, payload: dict[str, Any], *, user_agent: str = "") -> None:
+    def _reload_version(self, payload, idle):
+        target = self.installation
+        if not (idle and target and payload.get("readyForUpdate") is True
+                and payload.get("helperInstallation") == target.installation_id):
+            return None
+        try:
+            current = version_parts(payload.get("helperVersion"))
+        except ValueError:
+            return None
+        return target.version if current < version_parts(target.version) else None
+
+    def update_hello(self, payload: dict[str, Any], *, user_agent: str = "", idle: bool = False) -> str | None:
         with self.lock:
             instance = str(payload.get("helperInstance") or "legacy")[:128]
+            browser = _browser_name(user_agent) or "Браузер не определён"
+            managed = self.installation and payload.get("helperInstallation") == self.installation.installation_id
+            if managed and payload.get("helperVersion") == self.installation.version:
+                self.awaiting_reload.pop(browser, None)
+            reload_version = self._reload_version(payload, idle and browser not in self.awaiting_reload)
+            if reload_version:
+                self.awaiting_reload[browser] = time.monotonic()
+                # A restarting worker must not be counted as ready for new commands.
+                self.clients.pop(instance, None)
+                if not self.clients:
+                    self.last_seen = None
+                return reload_version
+            # Preserve arrival order for ties on a coarse Windows clock.
+            self.clients.pop(instance, None)
             self.clients[instance] = (
-                time.monotonic(), dict(payload, _browser_name=_browser_name(user_agent)),
+                time.monotonic(), dict(payload, _browser_name=browser),
             )
             self.clients = {key: value for key, value in self.clients.items()
                             if time.monotonic() - value[0] < 35.0}
@@ -99,11 +132,13 @@ class _GatewayState:
         with self.lock:
             fresh = [(seen, payload) for seen, payload in self.clients.values()
                      if time.monotonic() - seen < 35.0]
+            managed = None
             if fresh:
-                seen, payload = max(fresh, key=lambda pair: (
+                seen, payload = max(reversed(fresh), key=lambda pair: (
                     bool(pair[1].get("gisPageReady")) and helper_supports_organization_routing(pair[1].get("helperVersion")),
                     bool(pair[1].get("gisPageReady")), pair[0],
                 ))
+                managed = bool(self.installation and payload.get("helperInstallation") == self.installation.installation_id)
                 self.last_seen = seen
                 self.gis_page_ready = bool(payload.get("gisPageReady"))
                 self.page_url = _optional_text(payload.get("pageUrl"))
@@ -122,6 +157,11 @@ class _GatewayState:
                 payload.get("_browser_name") or "Браузер не определён"
                 for payload in browser_clients
             })) if running and connected else ()
+            stalled = [name for name, started in self.awaiting_reload.items() if time.monotonic() - started >= 20]
+            update_error = self.update_error
+            if stalled:
+                update_error = ("Нет подтверждения новой версии (" + ", ".join(stalled) + "). "
+                                "Проверьте режим разработчика и перезагрузите помощник на странице расширений.")
             return IntegrationStatus(
                 running=running,
                 helper_connected=connected,
@@ -134,6 +174,10 @@ class _GatewayState:
                 last_seen_age=age,
                 error=error,
                 browser_names=browser_names,
+                managed_helper=managed,
+                prepared_version=self.installation.version if self.installation else None,
+                helper_update_error=update_error,
+                helper_reloading=bool(self.awaiting_reload) and not stalled,
             )
 
     def can_poll(self, instance: str | None) -> bool:
@@ -160,11 +204,32 @@ class LocalIntegrationGateway:
         self._error: str | None = None
         self._execution_lock = threading.Lock()
 
+    def configure_helper(self, installation: Installation) -> None:
+        with self._state.lock:
+            if self._state.installation != installation:
+                self._state.awaiting_reload.clear()
+            self._state.installation = installation
+            self._state.update_error = None
+
+    def update_helper(self) -> None:
+        # Only the process owning the gateway may replace the active files.
+        if self._server is None:
+            return
+        try:
+            installation = update_existing()
+            if installation:
+                self.configure_helper(installation)
+        except (OSError, ValueError) as exc:
+            with self._state.lock:
+                self._state.update_error = (str(exc) if isinstance(exc, ValueError)
+                                            else "Проверьте доступ к папке помощника и повторите подготовку в настройках.")
+
     def start(self) -> None:
         if self._server is not None:
             return
 
         state = self._state
+        execution = self._execution_lock
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args) -> None:  # noqa: A002
@@ -214,8 +279,16 @@ class LocalIntegrationGateway:
 
                 path = urlparse(self.path).path
                 if path == "/api/integration/hello":
-                    state.update_hello(payload, user_agent=self.headers.get("User-Agent", ""))
-                    self._send_json(HTTPStatus.OK, {"ok": True})
+                    idle = execution.acquire(blocking=False)
+                    try:
+                        version = state.update_hello(payload, user_agent=self.headers.get("User-Agent", ""), idle=idle)
+                    finally:
+                        if idle:
+                            execution.release()
+                    reply = {"ok": True}
+                    if version:
+                        reply["reloadVersion"] = version
+                    self._send_json(HTTPStatus.OK, reply)
                     return
 
                 if path == "/api/integration/progress":

@@ -975,6 +975,23 @@ class MainWindow(QMainWindow):
         )
         if browser_connected:
             text += "\n" + browser_text
+        if status.helper_update_error:
+            text += f"\nАвтообновление помощника. {status.helper_update_error}"
+            if not browser_connected:
+                brief = "Проверьте помощник"
+                tone = "warning"
+        elif status.helper_reloading:
+            text += f"\nПомощник перезагружается. Ожидается версия {status.prepared_version}."
+            if not browser_connected:
+                brief = "Помощник обновляется"
+        elif browser_connected and status.managed_helper is False:
+            text += "\nДля автообновления отключите прежнюю копию и подключите помощник из папки мастера."
+        elif browser_connected and status.managed_helper:
+            if status.helper_version == status.prepared_version:
+                text += "\nАвтообновление включено. Версия совпадает с программой."
+            else:
+                text += (f"\nПодготовлена версия {status.prepared_version}. Если версия не меняется, "
+                         "перезагрузите расширение в браузере.")
         self.integration_status.setText(brief)
         self.integration_status.setToolTip(text)
         self.integration_status.setStyleSheet(f"color: {color(tone)};")
