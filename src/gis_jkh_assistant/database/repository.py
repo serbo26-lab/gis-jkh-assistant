@@ -1553,12 +1553,14 @@ class Repository:
         return [self._work_list_item_from_row(row) for row in rows]
 
     @staticmethod
-    def _parse_house_management_date(value: str | None) -> date | None:
+    def parse_house_management_date(value: str | None) -> date | None:
         text = str(value or "").strip()
         if not text:
             return None
         try:
-            return datetime.strptime(text, "%d.%m.%Y").date()
+            # Excel imports store ISO dates, while manual entry uses DD.MM.YYYY.
+            pattern = "%Y-%m-%d" if "-" in text else "%d.%m.%Y"
+            return datetime.strptime(text, pattern).date()
         except ValueError:
             return None
 
@@ -1584,10 +1586,10 @@ class Repository:
         if period_start > period_end:
             return "Дата начала перечня не может быть позже даты окончания."
 
-        management_start = self._parse_house_management_date(
+        management_start = self.parse_house_management_date(
             house.management_start_date
         )
-        management_end = self._parse_house_management_date(
+        management_end = self.parse_house_management_date(
             house.management_end_date
         )
 
@@ -1629,10 +1631,10 @@ class Repository:
         if house is None:
             raise ValueError("Дом не найден.")
 
-        management_start = self._parse_house_management_date(
+        management_start = self.parse_house_management_date(
             house.management_start_date
         )
-        management_end = self._parse_house_management_date(
+        management_end = self.parse_house_management_date(
             house.management_end_date
         )
 
@@ -1760,10 +1762,10 @@ class Repository:
         house = self.get_house(source.house_id)
         if house is None:
             raise ValueError("Дом не найден.")
-        management_start = self._parse_house_management_date(
+        management_start = self.parse_house_management_date(
             house.management_start_date
         )
-        management_end = self._parse_house_management_date(
+        management_end = self.parse_house_management_date(
             house.management_end_date
         )
         if management_start:

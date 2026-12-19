@@ -750,8 +750,11 @@ class WorkListsPage(QWidget):
                     self.end_year.setValue(old_end_year)
                 finally:
                     self._loading = False
-            self._period_dirty = False
-            return True
+            self._period_dirty = self._save_failed = False
+            self._restore_editor_context()
+            self.retry_save_button.setVisible(bool(self._pending_items))
+            self._refresh_gis_action_buttons()
+            return False
 
         self._loaded_period = (start_year, start_month, end_year, end_month)
         self._period_dirty = False

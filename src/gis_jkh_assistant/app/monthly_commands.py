@@ -1,10 +1,25 @@
 """Explicit month and range commands using the existing operation handlers."""
-from PySide6.QtWidgets import QLabel
+import sqlite3
+
+from PySide6.QtWidgets import QLabel, QMessageBox
 
 from gis_jkh_assistant.work_fixation import item_has_fact
 
+from .error_messages import context_text, error_text
 from .widgets import SafeComboBox
 from .workflow_widgets import CommandGroup
+
+
+def apply_local_changes(page, targets, operation):
+    """Commit a local command as a unit. Only database operations belong here."""
+    try:
+        with page.repository.connection.atomic():
+            return [operation(target) for target in targets]
+    except (sqlite3.DatabaseError, ValueError) as exc:
+        QMessageBox.warning(page, "Не удалось сохранить изменения", error_text(
+            exc, context=context_text(page), effect="Данные за выбранный период остались без изменений.",
+        ))
+        return None
 
 
 def period_months(page, active):

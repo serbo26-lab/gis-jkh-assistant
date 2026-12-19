@@ -31,9 +31,10 @@ from gis_jkh_assistant.quality_automation import (
 from gis_jkh_assistant.quality_assessment import (
     build_quality_command_payload,
     helper_supports_quality_assessment,
+    quality_cost,
     quality_reduction,
 )
-from .monthly_commands import has_recalculation, operation_months, source_months
+from .monthly_commands import apply_local_changes, has_recalculation, operation_months, source_months
 from .styles import color
 from .icons import set_button_icon
 from gis_jkh_assistant.work_planning import active_months_for_work_list
@@ -319,12 +320,10 @@ class QualityAssessmentPage(QWidget):
             )
             self._load_table()
             return
-        reduction = quality_reduction(
-            cost_text or None,
-            days_count,
-            item.days_per_month,
-        )
         try:
+            if cell.column() == 2:
+                quality_cost(cost_text)
+            reduction = quality_reduction(cost_text, days_count, item.days_per_month)
             self.store.update_item(
                 str(item_id),
                 included=included,
@@ -344,7 +343,9 @@ class QualityAssessmentPage(QWidget):
     def _set_all_included(self, included: bool) -> None:
         if not self._current_period_id:
             return
-        self.store.set_items_included(self._current_period_id, included)
+        if apply_local_changes(self, [self._current_period_id],
+                               lambda key: self.store.set_items_included(key, included)) is None:
+            return
         self._load_table()
         self._refresh_act_summary()
         self._refresh_period_status()
@@ -398,7 +399,10 @@ class QualityAssessmentPage(QWidget):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        count = self.store.clear_quality_values(self._current_period_id)
+        result = apply_local_changes(self, [self._current_period_id], self.store.clear_quality_values)
+        if result is None:
+            return
+        count = result[0]
         self._load_table()
         self._refresh_period_status()
         self._refresh_year_status()
@@ -426,11 +430,11 @@ class QualityAssessmentPage(QWidget):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        rows = 0
-        processed = 0
-        for month in months:
-            rows += self.store.clear_quality_values(periods[month].id)
-            processed += 1
+        ids = [periods[month].id for month in months]
+        counts = apply_local_changes(self, ids, self.store.clear_quality_values)
+        if counts is None:
+            return
+        rows, processed = sum(counts), len(counts)
         self._month_changed()
         self._refresh_year_status()
         QMessageBox.information(
@@ -469,7 +473,10 @@ class QualityAssessmentPage(QWidget):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        result = self._form_period_from_fixation(self._current_period_id)
+        results = apply_local_changes(self, [self._current_period_id], self._form_period_from_fixation)
+        if results is None:
+            return
+        result = results[0]
         self._load_table()
         self._refresh_act_summary()
         self._refresh_period_status()
@@ -502,17 +509,21 @@ class QualityAssessmentPage(QWidget):
             return
 
         year = int(self.year_combo.currentData())
-        included = excluded = protected = 0
-        for month in months:
+
+        def form_month(month):
             period = self.store.get_or_create_period(
                 work_list_id=self._current_work_list_id,
                 year=year,
                 month=month,
             )
-            result = self._form_period_from_fixation(period.id)
-            included += result.included
-            excluded += result.excluded
-            protected += result.protected
+            return self._form_period_from_fixation(period.id)
+
+        results = apply_local_changes(self, months, form_month)
+        if results is None:
+            return
+        included = sum(result.included for result in results)
+        excluded = sum(result.excluded for result in results)
+        protected = sum(result.protected for result in results)
 
         self._month_changed()
         self._refresh_year_status()
@@ -763,9 +774,13 @@ class QualityAssessmentPage(QWidget):
         ]
         if not selected:
             return "Нет работ, включённых в оценку качества."
-        if not require_acts:
-            return None
         for item in selected:
+            try:
+                quality_cost(item.cost)
+            except ValueError as exc:
+                return f"«{item.work_name}». {exc}"
+            if not require_acts:
+                continue
             acts = self.store.list_acts(item.id)
             if not acts:
                 return (

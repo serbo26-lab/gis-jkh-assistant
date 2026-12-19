@@ -74,7 +74,12 @@ def check_work_list(page) -> None:
     """Use the exporter's established row checks for the explicit local review step."""
     if page.flush_pending_changes() is False:
         period = page._current_period()
-        page._composition_review_error = "Начало периода не может быть позже окончания." if period[:2] > period[2:] else "Сначала сохраните исправленный период и состав перечня."
+        if period[:2] > period[2:]:
+            page._composition_review_error = "Начало периода не может быть позже окончания."
+        elif page.has_pending_save_error():
+            page._composition_review_error = "Сначала сохраните исправленный период и состав перечня."
+        else:
+            page._composition_review_error = "Восстановлены прежние даты. Проверьте их и повторите проверку."
         page.operation_status.set_text("Проверьте период • " + page._composition_review_error)
         page.operation_status.show()
         refresh_work_lists(page)

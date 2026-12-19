@@ -8,7 +8,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QObject, Signal  # noqa: E402
+from PySide6.QtCore import QEvent, QObject, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from gis_jkh_assistant.app.houses_page import HousesPage  # noqa: E402
@@ -65,7 +65,7 @@ def registry(tmp_path, application):
     yield repository, house, work_list, page
     page._period_timer.stop()
     page.deleteLater()
-    application.processEvents()
+    application.sendPostedEvents(page, QEvent.Type.DeferredDelete)
     repository.close()
 
 
@@ -313,3 +313,22 @@ def test_automatic_preparation_only_continues_successful_original_context(
     assert len(uploaded) == expected
     assert not page._preparing_project
     page._integration_worker = None
+
+
+def test_rejected_dates_do_not_mark_previous_period_as_checked(registry, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    repo, house, work_list, page = registry
+    repo.update_house(house.id, management_start_date="2026-01-01")
+    select(page, work_list)
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    page.start_year.setValue(2025)
+    check_work_list(page)
+    assert warnings and page.start_year.value() == 2026
+    assert not repo.get_setting(f"ui_work_list_checked:{work_list.id}")
+    assert page.workflow._key == "check"
+    assert not page.has_pending_save_error()
+    assert page.retry_save_button.isHidden()
+    check_work_list(page)
+    assert repo.get_setting(f"ui_work_list_checked:{work_list.id}")

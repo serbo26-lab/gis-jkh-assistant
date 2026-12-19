@@ -1,6 +1,7 @@
 """The user's second walkthrough: command placement and expandable guidance."""
 
 from dataclasses import replace
+from time import monotonic
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
@@ -231,6 +232,10 @@ def test_downstream_visual_order_and_bounds(desktop):
                 else:
                     controls.append(page.acts_commands_group)
                 controls.extend((page.export_group, page.danger_group))
+            # Wrapped command rows and the splitter update on successive Qt events.
+            deadline = monotonic() + 2
+            while page.page_content.height() < page.page_content.minimumSizeHint().height() and monotonic() < deadline:
+                QTest.qWait(20)
             bottom = 0
             for control in controls:
                 pos = control.mapTo(page.page_content, QPoint(0, 0))
