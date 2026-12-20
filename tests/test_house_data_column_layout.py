@@ -7,6 +7,7 @@ import pytest
 from openpyxl import Workbook, load_workbook
 
 from gis_jkh_assistant.database import Repository
+from gis_jkh_assistant.database.models import HouseTariff
 from gis_jkh_assistant.database.act_requisites_store import ActRequisitesStore
 from gis_jkh_assistant.gis_files.house_data import (
     HouseDataImportError,
@@ -116,6 +117,64 @@ def test_rectangular_multi_house_paste_keeps_every_tariff_and_identity(houses, t
     by_address = {house.address: house.id for house in records}
     for row in imported.tariffs:
         assert resolve_house_row(row, records).id == by_address[row.address]
+
+
+def test_export_aligns_years_january_and_multiple_changes_across_houses(houses, tmp_path):
+    _, records = houses
+    first, second, third = records
+    path = tmp_path / "years.xlsx"
+
+    def tariff(house, year, month, amount, day=1):
+        return HouseTariff(
+            id=amount, house_id=house.id, amount=amount, start_year=year, start_month=month,
+            start_day=day, start_precision="day" if day != 1 else "month",
+            end_year=year, end_month=month, end_day=28,
+        )
+
+    histories = {
+        first.id: [tariff(first, 2025, 8, "25"), tariff(first, 2020, 4, "11"),
+                   tariff(first, 2020, 1, "10"), tariff(first, 2022, 1, "12")],
+        second.id: [tariff(second, 2020, 5, "17", 10), tariff(second, 2020, 8, "18"),
+                    tariff(second, 2022, 6, "19")],
+        third.id: [tariff(third, 2025, 3, "23")],
+    }
+    write_house_data_template(path, houses=reversed(records), tariffs_by_house=histories)
+    book = load_workbook(path)
+    sheet = book["Тарифы"]
+    assert [cell.value for cell in sheet[1][1:17:2]] == [
+        "2020: с 01.01", "2020: изменение", "2020: изменение 2", "2021: действует с",
+        "2022: действует с", "2023: действует с", "2024: действует с", "2025: действует с",
+    ]
+    assert [cell.value for cell in sheet[2][:11]] == [
+        first.address, "01.2020", "10", "04.2020", "11", None, None, None, None, "01.2022", "12",
+    ]
+    assert [cell.value for cell in sheet[3][:11]] == [
+        second.address, None, None, "10.05.2020", "17", "08.2020", "18", None, None, "06.2022", "19",
+    ]
+    assert all(c.value is None for c in sheet[4][1:15])
+    assert [sheet.cell(row, 16).value for row in (2, 3, 4)] == ["08.2025", None, "03.2025"]
+    assert sheet.max_column == 41 and sheet.freeze_panes == "B2"
+    assert not any(c.hidden for c in sheet.column_dimensions.values())
+    book.close()
+    imported = parse_house_data_template(path)
+    assert [(r.address, r.start.input_label, r.amount, r.end.value, r.auto_renew) for r in imported.tariffs] == [
+        (h.address, t.effective_from_label, t.amount, t.effective_to_date, False)
+        for h in records for t in sorted(histories[h.id], key=lambda t: t.effective_from_date)
+    ]
+
+
+def test_pasted_dates_take_priority_over_year_labels(houses, tmp_path):
+    _, records = houses
+    path = tmp_path / "mixed.xlsx"
+    write_house_data_template(path, houses=records, tariffs_by_house={})
+    book = load_workbook(path)
+    sheet = book["Тарифы"]
+    sheet["B1"] = "2018: действует с"
+    sheet["B2"], sheet["C2"] = "07.2022", "19,5"
+    sheet["D2"], sheet["E2"] = "07.2023", "20"
+    book.save(path)
+    book.close()
+    assert [r.start.input_label for r in parse_house_data_template(path).tariffs] == ["07.2022", "07.2023"]
 
 
 @pytest.mark.parametrize("identity_position", ["absent", "trailing", "prefix"])
