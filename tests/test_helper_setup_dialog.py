@@ -55,7 +55,9 @@ def select_and_prepare(wizard, index=0):
 def test_three_steps_prepare_copy_and_check_without_launching_or_gis(wizard, monkeypatch, index):
     monkeypatch.setattr(setup, "open_extensions_page", lambda *_: pytest.fail("Launch must be explicit"))
     assert not wizard.dialog.next.isEnabled(), "Several browsers require an explicit choice"
+    assert "выберите браузер" in wizard.dialog.next.toolTip()
     dialog = select_and_prepare(wizard, index)
+    assert "версию" in dialog.next.toolTip()
     path = Path(dialog.path_edit.text())
     assert path.is_dir()
     assert dialog.extensions_url.text() == BROWSERS[index].extensions_url
@@ -66,6 +68,7 @@ def test_three_steps_prepare_copy_and_check_without_launching_or_gis(wizard, mon
     QTest.mouseClick(dialog.next, Qt.MouseButton.LeftButton)
     _settle(wizard.app)
     assert dialog._step == 2
+    assert "Повторить" in dialog.next.toolTip()
     assert wizard.state.reads > 0
     assert "ожидается" in dialog.connection_status.text()
     wizard.state.status = IntegrationStatus(True, True, True, helper_version="0.1.30")

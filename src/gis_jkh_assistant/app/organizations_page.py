@@ -116,6 +116,7 @@ class OrganizationsPage(QWidget):
         complete = bool(values["name"] and values["ogrn"])
         self.save_button.setEnabled(changed and complete)
         self.cancel_button.setEnabled(changed)
+        self.cancel_button.setToolTip("Вернуть последние сохранённые реквизиты УО." if changed else "В реквизитах нет изменений.")
         self.save_button.setToolTip(
             "Укажите наименование и ОГРН УО." if not complete else
             "Сохранить изменения в программе." if changed else "В реквизитах нет изменений."
@@ -129,7 +130,13 @@ class OrganizationsPage(QWidget):
         switch_busy = getattr(self.window(), "organization_switch_busy", lambda: False)()
         self.organization_combo.setEnabled(self.organization_combo.count() > 0 and not busy and not houses_busy and not switch_busy)
         self.add_org_button.setEnabled(not busy and not houses_busy and not switch_busy)
-        reason = organization_import_reason(self)
+        wait = "Дождитесь завершения операции." if busy or houses_busy or switch_busy else ""
+        self.organization_combo.setToolTip(wait or (
+            f"{self.organization_combo.currentText()}\nВыбор УО действует во всех разделах."
+            if self.organization_combo.count() else "Добавьте УО вручную или загрузите её из ГИС."
+        ))
+        self.add_org_button.setToolTip(wait or "Создать карточку УО в программе по наименованию и ОГРН.")
+        reason = wait or organization_import_reason(self)
         self.load_organization_button.setEnabled(not reason and not busy and not houses_busy and not switch_busy)
         self.load_organization_button.setToolTip(reason or "Получить реквизиты из открытого кабинета и проверить перед добавлением.")
         available = bool(self._current_organization_id) and not busy and not houses_busy
@@ -139,6 +146,10 @@ class OrganizationsPage(QWidget):
         if self.requisites is not None:
             self.requisites.refresh_chief_action(reason)
         self.delete_org_button.setEnabled(available)
+        self.delete_org_button.setToolTip(
+            "Удалить из программы УО, её дома и связанные данные. В ГИС они останутся." if available
+            else wait or "Сначала выберите УО."
+        )
         if self._current_organization_id:
             self.workflow.show_step(2, "Проверьте реквизиты УО",
                 "Сверьте название, ОГРН и КПП. Сведения о руководителе и подпись понадобятся при подготовке актов.",

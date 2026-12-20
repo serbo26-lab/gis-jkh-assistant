@@ -94,6 +94,7 @@ def set_label_icon(label, name: str, size: int = 16) -> None:
 def set_search_icon(edit):
     action = QAction(edit)
     set_action_icon(action, "search", 16)
+    action.setToolTip("Перейти к строке поиска.")
     edit.addAction(action, QLineEdit.ActionPosition.LeadingPosition)
     action.triggered.connect(lambda _checked=False: edit.setFocus())
 

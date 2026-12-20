@@ -79,8 +79,13 @@ class FixationPhotoDialog(QDialog):
         remove_button = style_danger_button(QPushButton("Удалить выбранное фото"))
         set_button_icon(add_button, "camera")
         set_button_icon(remove_button, "trash")
-        remove_button.setEnabled(False)
-        self.list.currentItemChanged.connect(lambda *_: remove_button.setEnabled(self.list.currentItem() is not None))
+        add_button.setToolTip("Выбрать фотографии для открытой работы.")
+        def update_remove(*_):
+            selected = self.list.currentItem() is not None
+            remove_button.setEnabled(selected)
+            remove_button.setToolTip("Убрать выбранную фотографию из работы." if selected else "Сначала выберите фотографию.")
+        update_remove()
+        self.list.currentItemChanged.connect(update_remove)
         actions.addWidget(add_button)
         actions.addWidget(remove_button)
         actions.addStretch(1)
@@ -110,6 +115,7 @@ class FixationPhotoDialog(QDialog):
             if photo.remote_content_guid:
                 text += " • загружено в ГИС"
             item = QListWidgetItem(text)
+            item.setToolTip(text)
             item.setData(Qt.ItemDataRole.UserRole, photo.id)
             self.list.addItem(item)
 
@@ -255,6 +261,13 @@ class AddUnplannedWorkDialog(QDialog):
 
         self.photo_list = QListWidget()
         self.photo_list.setMaximumHeight(120)
+        self.add_photo_button.setToolTip("Добавить фотографии к новой внеплановой работе.")
+        self.remove_photo_button.setToolTip("Выберите фотографию в списке, чтобы убрать её из новой работы.")
+        self.work_combo.setToolTip("Выберите внеплановую работу из справочника.")
+        self.mode_combo.setToolTip("Выберите расчёт по цене и объёму или ввод готовой стоимости.")
+        self.price_edit.setToolTip("Фактическая цена за единицу в рублях.")
+        self.amount_edit.setToolTip("Фактический объём за одно выполнение.")
+        self.comment_edit.setToolTip("Дополнительные сведения о выполненной работе.")
         self.remove_photo_button.setEnabled(False)
         self.photo_list.itemSelectionChanged.connect(
             lambda: self.remove_photo_button.setEnabled(bool(self.photo_list.selectedItems()))
@@ -314,6 +327,8 @@ class AddUnplannedWorkDialog(QDialog):
         self.fact_form.setRowVisible(self.price_edit, detailed)
         self.fact_form.setRowVisible(self.amount_edit, detailed)
         self.cost_edit.setReadOnly(detailed)
+        self.count_edit.setToolTip("Целое количество выполнений для расчёта стоимости." if detailed else "Количество выполнений, если известно.")
+        self.cost_edit.setToolTip("Стоимость рассчитывается по цене, объёму и количеству." if detailed else "Общая стоимость работы в рублях.")
         self.mode_hint.setText(
             "Введите цену, объём и количество; стоимость вычисляется автоматически."
             if detailed else
@@ -407,6 +422,7 @@ class AddUnplannedWorkDialog(QDialog):
             except OSError:
                 size = 0
             self.photo_list.addItem(f"{path.name} • {size / 1024:.1f} КБ")
+            self.photo_list.item(self.photo_list.count() - 1).setToolTip(str(path))
 
     def photo_paths(self) -> list[Path]:
         return list(self._photo_paths)
@@ -440,7 +456,7 @@ class AddUnplannedWorkDialog(QDialog):
     def _update_save(self):
         problem = self._input_problem()
         self.save_button.setEnabled(not problem)
-        self.save_button.setToolTip(problem)
+        self.save_button.setToolTip(problem or "Добавить работу в фиксацию открытого месяца.")
 
     def _accept(self) -> None:
         self._sync_fact_fields()

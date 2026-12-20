@@ -168,9 +168,10 @@ def transfer_reason(repository, record, organization_id, action):
     if record["pending"]:
         return "Результат прежней отправки не установлен. Сначала загрузите сведения из ГИС."
     remote = record["remote"] or {}
-    if remote and (remote.get("status") == "TERMINATED" or
-                   (remote.get("status") == "APPROVED" and not record["dirty"])):
-        return "Сначала откройте размещённые сведения для изменения. Аннулированные записи не изменяются."
+    if remote.get("status") == "TERMINATED":
+        return "Аннулированные сведения нельзя изменять или размещать повторно."
+    if remote.get("status") == "APPROVED" and not record["dirty"]:
+        return "Сначала откройте размещённые сведения для изменения."
     if remote and not can_edit_remote(remote):
         return "Основание этой записи доступно только для просмотра."
     if action == "approve" and (remote.get("status") != "DRAFT" or record["dirty"]):

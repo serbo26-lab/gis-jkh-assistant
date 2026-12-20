@@ -54,6 +54,11 @@ class ActPersonDialog(QDialog):
             if not genitive.text():
                 genitive.setText(suggested_position_genitive(self._position_source))
             self.edits["position"].editingFinished.connect(self._position_changed)
+        self.edits["full_name"].setToolTip("ФИО подписанта в именительном падеже для строки подписи.")
+        self.edits["name_genitive"].setToolTip("ФИО для преамбулы акта, например Иванова Ивана Ивановича.")
+        self.edits["position"].setToolTip("Должность в строке подписи исполнителя.")
+        self.edits["position_genitive"].setToolTip("Должность после слов «в лице», например «генерального директора».")
+        self.edits["premises"].setToolTip("Если номер не указан, упоминание помещения в акт не попадёт.")
         self.role = QComboBox()
         self.role.addItems(["Руководитель", "Уполномоченный сотрудник"] if organization else
                            ["Председатель совета МКД", "Уполномоченный собственник"])
@@ -112,14 +117,25 @@ class ActPersonDialog(QDialog):
 
     def _update_fields(self):
         self.suggest_button.setEnabled(bool(self.edits["full_name"].text().strip()))
+        self.suggest_button.setToolTip("Предложить ФИО в родительном падеже для акта."
+                                       if self.suggest_button.isEnabled() else "Сначала укажите ФИО.")
         selected = self.basis.currentIndex() > 0
         custom = bool(self.edits["basis_text"].text().strip())
         self.edits["basis_text"].setEnabled(selected or custom)
+        self.edits["basis_text"].setToolTip(
+            "Полный текст заменит автоматически составленное основание в акте." if selected or custom
+            else "Сначала выберите основание полномочий."
+        )
+        self.edits["valid_from"].setToolTip("Первый день действия полномочий. Подписант подбирается по дате акта.")
+        self.edits["valid_to"].setToolTip("Последний день полномочий включительно. Пустое поле означает отсутствие ограничения.")
         # Keep existing details accessible for corrections without discarding them.
         structured = selected and self.basis.currentText() != "Иное" and not custom
         for key in ("basis_number", "basis_date"):
             edit = self.edits[key]
             edit.setEnabled(structured or bool(edit.text().strip()))
+            edit.setToolTip("Используется для составления основания в акте." if structured else
+                            "При полном тексте основания номер и дата отдельно не выводятся." if custom else
+                            "Выберите тип документа в поле основания полномочий.")
         try:
             self.values()
         except ValueError as exc:
@@ -127,6 +143,7 @@ class ActPersonDialog(QDialog):
         else:
             message = ""
         self.save_button.setEnabled(not message)
+        self.save_button.setToolTip(message or "Сохранить сведения о подписанте и сроке полномочий.")
         if not message and custom:
             message = "В акт войдёт полный текст основания. Номер и дата отдельно не добавляются."
         self.validation.setText(message)
@@ -209,6 +226,8 @@ class ActRequisitesDialog(QDialog):
             set_button_icon(button, name)
             button.clicked.connect(callback)
             actions.addWidget(button)
+            if name == "plus":
+                button.setToolTip("Добавить подписанта и указать срок его полномочий для актов.")
             if name == "edit":
                 self.edit_button = button
         if organization_id:
@@ -237,8 +256,11 @@ class ActRequisitesDialog(QDialog):
                 images.addWidget(button)
                 if name == "signature":
                     self.signature_button = button
+                else:
+                    button.setToolTip("Загрузить или изменить изображение печати для актов этой УО.")
             self.insert_images = QCheckBox("Вставлять загруженные изображения в новые акты")
             options = self.store.options(organization_id)
+            self.insert_images.setToolTip("Добавлять подпись и печать в новые акты. Ранее созданные PDF не изменятся.")
             self.insert_images.setChecked(bool(options["insert_images"]))
             self.insert_images.toggled.connect(lambda enabled: self._save_option(self.insert_images, "insert_images", enabled))
             images.addWidget(self.insert_images)
@@ -253,6 +275,7 @@ class ActRequisitesDialog(QDialog):
             root.addWidget(self.customer_signature_placeholder)
             placeholder_hint = QLabel("Для новых ручных и автоматических актов этой УО. Заменяет только строку подписи заказчика; ФИО остаётся в акте.")
             placeholder_hint.setWordWrap(True)
+            self.customer_signature_placeholder.setToolTip(placeholder_hint.text())
             root.addWidget(placeholder_hint)
         if embedded:
             self.table.setMinimumHeight(100)
@@ -274,7 +297,7 @@ class ActRequisitesDialog(QDialog):
                                              display_date(person["valid_from"]) or "Не указано", display_date(person["valid_to"]) or "Без срока",
                                              person["basis_text"] or person["basis_kind"])):
                 cell = QTableWidgetItem(value)
-                cell.setToolTip(value)
+                cell.setToolTip(f"{value}\nДважды щёлкните строку, чтобы изменить запись.")
                 self.table.setItem(row, column, cell)
         self.table.resizeRowsToContents()
         if self.people:
@@ -291,7 +314,7 @@ class ActRequisitesDialog(QDialog):
         self.edit_button.setToolTip("Изменить срок и реквизиты." if selected else "Добавьте или выберите запись в таблице.")
         if self.organization_id:
             self.signature_button.setEnabled(selected)
-            self.signature_button.setToolTip("Подпись выбранного лица." if selected else "Сначала выберите подписанта.")
+            self.signature_button.setToolTip("Загрузить или изменить изображение подписи выбранного лица." if selected else "Сначала выберите подписанта.")
             self._image_label()
 
     def _current(self):
@@ -382,7 +405,10 @@ class ActRequisitesDialog(QDialog):
         if not supported and not reason:
             reason = "Для загрузки руководителя нужен помощник 0.1.32 или новее."
         self.load_button.setEnabled(not reason and self._worker is None)
-        self.load_button.setToolTip(reason or "Проверьте ФИО и должность перед сохранением.")
+        self.load_button.setToolTip(
+            "Дождитесь ответа ГИС о руководителе." if self._worker is not None else
+            reason or "Получить ФИО и должность руководителя из ГИС для проверки перед сохранением."
+        )
 
     def _load_chief(self):
         if self.page is None:
@@ -397,6 +423,7 @@ class ActRequisitesDialog(QDialog):
         worker = GisIntegrationWorker(gateway, "get_organization_act_signatory", {}, timeout=45, parent=self.page)
         self._worker = worker
         self.load_button.setEnabled(False)
+        self.load_button.setToolTip("Дождитесь ответа ГИС о руководителе.")
 
         def received(result):
             organization = self.repository.get_organization(self.organization_id)
@@ -421,7 +448,7 @@ class ActRequisitesDialog(QDialog):
 
         def finished():
             self._worker = None
-            self.load_button.setEnabled(True)
+            self.refresh_chief_action()
             if hasattr(self.page, "refresh_availability"):
                 self.page.refresh_availability()
         connect_result(worker, worker.succeeded, received)

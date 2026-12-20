@@ -407,6 +407,7 @@ class ActionMenuButton(QPushButton):
         set_button_icon(self, name)
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.menu_model = QMenu(self)
+        self.menu_model.setToolTipsVisible(True)
         self.setMenu(self.menu_model)
         self.entries: list[tuple[object, QPushButton, Callable[[], bool] | None]] = []
         self.submenus: list[ActionMenuButton] = []
@@ -651,7 +652,8 @@ class WorkflowPanel(QFrame):
                 alternate.setVisible(alternate is not command)
         enabled = command is not None and (not isinstance(command, QPushButton) or command.isEnabled())
         self.primary.setEnabled(enabled and not reason)
-        self.primary.setToolTip(reason or detail)
+        command_tip = command.toolTip() if isinstance(command, QPushButton) else ""
+        self.primary.setToolTip(reason or (command_tip if not enabled else detail) or command_tip or text)
         glyph = {"check": "check", "fill": "wand", "form": "wand", "acts": "wand",
                  "review_acts": "act", "resume": "sync", "sync": "sync", "new": "add",
                  "create": "add", "organization": "plus", "organization_load": "download-cloud", "add": "add",

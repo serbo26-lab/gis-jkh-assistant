@@ -72,6 +72,7 @@ _MONTHS = (
 )
 
 _ORIGINAL_VALUE_ROLE = Qt.ItemDataRole.UserRole + 1
+_WORK_CODE_ROLE = Qt.ItemDataRole.UserRole + 2
 
 _EXPORT_TEMPLATE_PATH_KEY = "gis_work_list_export_template_path"
 _EXPORT_TEMPLATE_NAME_KEY = "gis_work_list_export_template_name"
@@ -646,8 +647,7 @@ class WorkListsPage(QWidget):
                 name_item = QTableWidgetItem(item.work_name)
                 name_item.setData(Qt.ItemDataRole.UserRole, item.id)
                 name_item.setData(_ORIGINAL_VALUE_ROLE, item.work_name)
-                if item.work_code:
-                    name_item.setToolTip(f"Код работы: {item.work_code}")
+                name_item.setData(_WORK_CODE_ROLE, item.work_code)
                 self.items_table.setItem(row, 0, name_item)
 
                 values = (item.price, item.volume, item.quantity, item.cost)
@@ -897,24 +897,30 @@ class WorkListsPage(QWidget):
             if item is None:
                 continue
 
+            if column == 0:
+                code = item.data(_WORK_CODE_ROLE)
+                item.setToolTip(item.text() + (f"\nКод работы: {code}" if code else ""))
             flags = item.flags()
             if column in editable_columns:
                 item.setFlags(flags | Qt.ItemFlag.ItemIsEditable)
                 item.setBackground(QBrush())
                 if column != 0:
-                    item.setToolTip("")
+                    item.setToolTip((
+                        "", "Цена за единицу работы в рублях.", "Объём работы за одно выполнение.",
+                        "Количество выполнений за период перечня.", "Общая стоимость работы за период в рублях.",
+                    )[column])
             else:
                 item.setFlags(flags & ~Qt.ItemFlag.ItemIsEditable)
                 item.setBackground(QBrush(QColor(color("readonly"))))
                 if column in (1, 2):
                     item.setToolTip(
                         "Выбран вариант «Кол-во + Стоимость». "
-                        "Очистите стоимость, чтобы снова вводить цену и объем."
+                        "В режиме редактирования сначала очистите стоимость, чтобы указать цену и объём."
                     )
                 elif column == 4:
                     item.setToolTip(
                         "Выбран вариант «Цена + Объем + Кол-во». "
-                        "Очистите цену и объем, чтобы вводить стоимость."
+                        "В режиме редактирования сначала очистите цену и объём, чтобы указать общую стоимость."
                     )
 
     @staticmethod

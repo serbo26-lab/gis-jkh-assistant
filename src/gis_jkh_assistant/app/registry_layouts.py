@@ -97,6 +97,7 @@ def disclosure(title: str, body: QWidget, root, *, expanded: bool = False) -> QP
         body.setVisible(expanded)
         toggle.setText(f"{'Скрыть' if expanded else 'Показать'} {title[:1].lower() + title[1:]}")
         set_button_icon(toggle, "chevron_up" if expanded else "chevron_down", size=20)
+        toggle.setToolTip(toggle.text())
         toggle.setAccessibleDescription("Разворачивает или скрывает дополнительные поля")
         body.updateGeometry()
         if root.parentWidget():
@@ -159,6 +160,9 @@ def build_work_lists(page):
         button.show()
     creation.hide()
     page.creation_toggle.toggled.connect(creation.setVisible)
+    page.creation_toggle.toggled.connect(lambda expanded: page.creation_toggle.setToolTip(
+        "Скрыть параметры создания перечня." if expanded else "Выбрать год и шаблон для нового перечня."
+    ))
     root.addWidget(creation)
     page.workflow = WorkflowPanel(("Состав", "Проверить", "Проект в ГИС", "Разместить"))
     root.addWidget(page.workflow)
@@ -226,6 +230,7 @@ def build_work_lists(page):
     page.network_hint.setWordWrap(True)
     page.files_card = QWidget(page.command_host)
     page.files_actions_button = ActionMenuButton("Файлы Excel", "files")
+    page.files_actions_button.setToolTip("Выбрать официальный шаблон, сформировать XLSX или отправить файл в ГИС.")
     page.manual_template_action = page.files_actions_button.add_command(page.load_export_template_file_button)
     page.export_xlsx_action = page.files_actions_button.add_command(page.export_button)
     page.files_actions_button.menu_model.addSeparator()
@@ -562,6 +567,7 @@ def adapt_houses(page):
     page.house_detail_title.setWordWrap(True)
     page.card_layout.addWidget(page.house_detail_title)
     page.act_requisites_button = QPushButton("Представители собственников и реквизиты акта…")
+    page.act_requisites_button.setToolTip("Указать адрес для актов, представителя собственников и его полномочия.")
     set_button_icon(page.act_requisites_button, "signature")
     page.act_requisites_button.clicked.connect(lambda: open_act_requisites(page))
     page.card_layout.addWidget(page.act_requisites_button)

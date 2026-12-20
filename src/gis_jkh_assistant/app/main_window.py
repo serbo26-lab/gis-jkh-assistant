@@ -117,7 +117,7 @@ class MainWindow(QMainWindow):
              ("Фиксация работ и услуг", "fixation", "Фиксация выполненных работ и услуг по месяцам"),
              ("Оценка качества", "quality", "Оценка качества, акты и размещение")),
             (("Информация о размере платы", "fees", "Плата по договору управления и основания из ГИС"),),
-            (("Настройки", "settings", "Рабочий контекст и оформление"),),
+            (("Настройки", "settings", "Выбор дома и периода, оформление, связь с ГИС и папка данных"),),
         )
         self.navigation = SidebarNavigation([
             [(title, icon(name, color("muted_text")), name, description)
@@ -253,10 +253,12 @@ class MainWindow(QMainWindow):
             label.setObjectName("Muted")
             intro.addWidget(label, 1)
             setup = QPushButton("Настроить помощник…")
+            setup.setToolTip("Выбрать браузер, подготовить файлы и проверить связь с программой.")
             set_button_icon(setup, "browser-helper")
             setup.clicked.connect(self._open_helper_setup)
             intro.addWidget(setup)
             dismiss = QPushButton("Продолжить локально")
+            dismiss.setToolTip("Скрыть это предложение. Установить помощник позднее можно в «Настройках».")
             def dismiss_intro():
                 repository.set_setting("ui.helper.intro_seen", "1")
                 self.helper_intro.hide()

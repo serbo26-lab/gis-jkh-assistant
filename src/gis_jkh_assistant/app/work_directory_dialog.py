@@ -53,6 +53,7 @@ class WorkDirectorySelectionDialog(QDialog):
 
         quick = QHBoxLayout()
         self.select_visible_button = QPushButton("Выбрать все видимые")
+        self.search_edit.setToolTip("Поиск по коду, названию, виду работы или единице измерения.")
         self.clear_button = QPushButton("Снять все")
         self.counter_label = QLabel("Выбрано: 0")
         self.counter_label.setObjectName("Muted")
@@ -124,6 +125,8 @@ class WorkDirectorySelectionDialog(QDialog):
                 selector.setFlags(Qt.ItemFlag.ItemIsSelectable)
                 selector.setCheckState(Qt.CheckState.Checked)
                 selector.setToolTip("Уже добавлено в перечень")
+            else:
+                selector.setToolTip("Отметьте работу, чтобы добавить её в перечень.")
             self.table.setItem(row, 0, selector)
 
             values = (
@@ -136,8 +139,7 @@ class WorkDirectorySelectionDialog(QDialog):
             for column, value in enumerate(values, start=1):
                 item = QTableWidgetItem(str(value))
                 item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                if existing:
-                    item.setToolTip("Уже добавлено в перечень")
+                item.setToolTip(f"{value}\n" + ("Уже добавлено в перечень." if existing else "Отметьте работу в первом столбце."))
                 self.table.setItem(row, column, item)
 
         self.table.blockSignals(False)
@@ -191,6 +193,8 @@ class WorkDirectorySelectionDialog(QDialog):
         self.add_button.setToolTip("Добавить все отмеченные работы." if checked else "Отметьте работы для добавления.")
         self.clear_button.setEnabled(checked > 0)
         self.select_visible_button.setEnabled(available)
+        self.select_visible_button.setToolTip("Отметить доступные работы с учётом поиска." if available else "Среди видимых работ нет доступных без отметки.")
+        self.clear_button.setToolTip("Снять новые отметки, включая скрытые поиском." if checked else "Нет новых отметок.")
 
     def selected_options(self) -> list[dict]:
         result: list[dict] = []

@@ -99,6 +99,10 @@ class FeeProtocolDialog(QDialog):
             self.table.setItem(row, 0, QTableWidgetItem(str(item.get("protocolCode") or "Без номера")))
             self.table.setItem(row, 1, QTableWidgetItem(day))
             self.table.setItem(row, 2, _form_item(item.get("votingForm")))
+            for column in range(3):
+                cell = self.table.item(row, column)
+                if not cell.toolTip():
+                    cell.setToolTip(f"Протокол {self.table.item(row, 0).text()} от {day}. Выберите строку для просмотра повестки.")
         layout.addWidget(self.table, 2)
         row_layout = QHBoxLayout()
         self.heading = QLabel("Повестка собрания")
@@ -139,6 +143,12 @@ class FeeProtocolDialog(QDialog):
         item = self.selected()
         self.choose.setEnabled(bool(item))
         self.open_card.setEnabled(bool(item and _card_url(item)))
+        self.choose.setToolTip("Использовать выбранный протокол как основание." if item else "Выберите протокол в таблице.")
+        self.open_card.setToolTip(
+            "Открыть карточку собрания в браузере по умолчанию." if self.open_card.isEnabled() else
+            "ГИС не передала корректный идентификатор собрания." if item else "Сначала выберите протокол."
+        )
+        self.retry.setToolTip("Повторно запросить повестку выбранного собрания из ГИС.")
         self.retry.hide()
         self.preview.setPlainText("Загружаем повестку…" if item else "Выберите протокол в таблице выше.")
         if item:

@@ -39,6 +39,7 @@ def _agenda_button(dialog):
 
     button.clicked.connect(preview)
     button.setEnabled(combo.count() > 1)
+    button.setToolTip("Сравнить повестки и выбрать протокол." if button.isEnabled() else "Загрузите протоколы дома из ГИС.")
     return button
 
 
@@ -66,8 +67,7 @@ def _fill(table, rows, checked):
                 cell.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable |
                               (Qt.ItemFlag.ItemIsUserCheckable if enabled else Qt.ItemFlag.NoItemFlags))
                 cell.setCheckState(Qt.CheckState.Checked if enabled and checked else Qt.CheckState.Unchecked)
-                if not enabled:
-                    cell.setToolTip(str(values[-1]))
+                cell.setToolTip("Отметить или исключить эту строку из операции." if enabled else str(values[-1]))
             table.setItem(row, column, cell)
     table.setColumnWidth(0, 55)
     table.blockSignals(False)
@@ -84,6 +84,12 @@ def _select_all(table, checked):
         item = table.item(row, 0)
         if item.flags() & Qt.ItemFlag.ItemIsUserCheckable:
             item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+
+
+def _selection_tips(select, clear, count, available):
+    select.setToolTip("Отметить доступные строки, пропуская заблокированные." if count < available else
+                      "Все доступные строки уже отмечены." if available else "Нет доступных строк. Проверьте причины в таблице.")
+    clear.setToolTip("Снять все отметки в этой таблице." if count else "Нет отмеченных строк.")
 
 
 def _selection_controls(table, layout):
@@ -192,9 +198,11 @@ class FeeQueueDialog(QDialog):
         if self.select_button is not None:
             self.select_button.setEnabled(count < available)
             self.clear_button.setEnabled(count > 0)
+            _selection_tips(self.select_button, self.clear_button, count, available)
         button = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         if button:
             button.setEnabled(count > 0)
+            button.setToolTip("Выполнить операцию для отмеченных строк." if count else "Сначала отметьте доступные строки.")
 
     def selected_jobs(self):
         return [self.jobs[row] for row in selected_rows(self.table)]
@@ -223,8 +231,10 @@ class FeeGenerationDialog(QDialog):
         starts = [tariff.effective_from_date for tariff in self.repository.list_effective_house_tariffs(house.id)]
         load_row = QHBoxLayout()
         self.load_button = QPushButton("Обновить сведения и протоколы дома из ГИС")
+        self.load_button.setToolTip("Загрузить договоры, сведения о плате и протоколы только выбранного дома.")
         set_button_icon(self.load_button, "download-cloud")
         self.stop_button = QPushButton("Остановить после текущего запроса")
+        self.stop_button.setToolTip("Закончить текущий запрос и прекратить дальнейшую загрузку.")
         self.stop_button.hide()
         load_row.addWidget(self.load_button)
         load_row.addWidget(self.stop_button)
@@ -244,6 +254,8 @@ class FeeGenerationDialog(QDialog):
             field.setDisplayFormat("dd.MM.yyyy")
             field.setDateRange(QDate(1900, 1, 1), QDate(9999, 12, 31))
             field.setDate(QDate(value.year, value.month, value.day))
+        self.start_edit.setToolTip("Начало отбора. Пересекающиеся тарифы попадут в проект с полными датами.")
+        self.end_edit.setToolTip("Конец отбора. Срок действия тарифа не сокращается до этой даты.")
         dates.addWidget(self.start_edit)
         dates.addWidget(QLabel("по"))
         dates.addWidget(self.end_edit)
@@ -256,6 +268,7 @@ class FeeGenerationDialog(QDialog):
         self.protocol_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.protocol_combo.setPlaceholderText("Выберите общее основание или отложите выбор")
         protocol_row.addWidget(self.protocol_combo, 1)
+        self.protocol_combo.setToolTip("Общее основание для выбранных периодов. Его можно изменить в отдельном проекте.")
         self.agenda_button = _agenda_button(self)
         protocol_row.addWidget(self.agenda_button)
         layout.addLayout(protocol_row)
@@ -304,6 +317,8 @@ class FeeGenerationDialog(QDialog):
         self.protocol_combo.setCurrentIndex(index if chosen else -1)
         self.protocol_combo.blockSignals(False)
         self.agenda_button.setEnabled(self.protocol_combo.count() > 1)
+        self.agenda_button.setToolTip("Сравнить повестки и выбрать протокол." if self.agenda_button.isEnabled()
+                                      else "Обновите сведения и протоколы дома из ГИС.")
         self._refresh_candidates()
 
     def _dates(self):
@@ -330,8 +345,14 @@ class FeeGenerationDialog(QDialog):
     def _counter(self, *_):
         count = len(selected_rows(self.preview))
         self.counter.setText(f"Выбрано проектов: {count}; недоступно для формирования: {sum(c.blocked for c in self.candidates)}.")
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(
-            count > 0 and self.protocol_combo.currentIndex() >= 0 and not self._loading_context)
+        create = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        create.setEnabled(count > 0 and self.protocol_combo.currentIndex() >= 0 and not self._loading_context)
+        create.setToolTip(
+            "Дождитесь загрузки сведений." if self._loading_context else
+            "Отметьте доступные периоды." if not count else
+            "Выберите общий протокол или отложите выбор основания." if self.protocol_combo.currentIndex() < 0 else
+            "Создать проекты отмеченных периодов только в программе."
+        )
 
     def _load_context(self):
         if not self.page._can_start_bulk(require_connection=True):
@@ -342,6 +363,7 @@ class FeeGenerationDialog(QDialog):
             return
         self._loading_context = True
         self.agenda_button.setEnabled(False)
+        self.agenda_button.setToolTip("Дождитесь загрузки протоколов.")
         for widget in (self.start_edit, self.end_edit, self.protocol_combo, self.load_button):
             widget.setEnabled(False)
         self.stop_button.show()
@@ -423,6 +445,7 @@ class FeeAmendmentDialog(QDialog):
         for protocol in available_protocols(self.repository, self.store, self.organization_id, [self.house_id]):
             self.protocol_combo.addItem(_protocol_label(protocol), protocol)
         row.addWidget(self.protocol_combo, 1)
+        self.protocol_combo.setToolTip("Общее основание для выбранных периодов. Его можно изменить в отдельном проекте.")
         self.agenda_button = _agenda_button(self)
         row.addWidget(self.agenda_button)
         layout.addLayout(row)
@@ -474,6 +497,7 @@ class FeeAmendmentDialog(QDialog):
                 combo.addItem(f"{tariff.period_full_label} · {tariff.amount} руб./м²", tariff.id)
             combo.setCurrentIndex(max(0, combo.findData(candidate.tariff_id)))
             combo.setToolTip(combo.currentText())
+            combo.currentTextChanged.connect(combo.setToolTip)
             combo.currentIndexChanged.connect(lambda _index, record_id=candidate.record_id, field=combo: self._choose_tariff(record_id, field.currentData()))
             self.preview.setCellWidget(row, 3, combo)
             if previous is not None and candidate.record_id not in previous:
@@ -490,10 +514,13 @@ class FeeAmendmentDialog(QDialog):
         self.counter.setText(f"Выбрано изменений: {count}; доступно: {available}. Изменения сохраняются локально.")
         self.select_button.setEnabled(count < available)
         self.clear_button.setEnabled(count > 0)
+        _selection_tips(self.select_button, self.clear_button, count, available)
         self.selection_hint.setText("Нет доступных изменений.\n" + _blocked_reasons(self.preview)
                                     if self.preview.rowCount() and not available else "")
         self.selection_hint.setVisible(bool(self.selection_hint.text()))
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(count > 0)
+        save = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        save.setEnabled(count > 0)
+        save.setToolTip("Применить изменения в программе без отправки в ГИС." if count else "Отметьте доступные изменения.")
 
     def _apply(self):
         try:

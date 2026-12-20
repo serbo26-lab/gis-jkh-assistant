@@ -53,7 +53,9 @@ class SettingsPage(QWidget):
         hint.setObjectName("Muted")
         context.setToolTip(hint.text())
         self.shared_radio = QRadioButton("Общий выбор")
+        self.shared_radio.setToolTip("При переходе между разделами сохранять выбор дома, перечня и периода.")
         self.independent_radio = QRadioButton("Независимый выбор в каждом разделе")
+        self.independent_radio.setToolTip("Запоминать дом и период отдельно для каждого раздела. УО остаётся общей.")
         group = QButtonGroup(self)
         group.setExclusive(True)
         group.addButton(self.shared_radio)
@@ -76,6 +78,8 @@ class SettingsPage(QWidget):
         appearance = SectionCard("Оформление")
         self.light_radio = QRadioButton("Светлая тема")
         self.dark_radio = QRadioButton("Тёмная тема")
+        self.light_radio.setToolTip("Сразу применить светлую тему во всех разделах.")
+        self.dark_radio.setToolTip("Сразу применить тёмную тему во всех разделах.")
         set_button_icon(self.light_radio, "sun")
         set_button_icon(self.dark_radio, "moon")
         themes = QButtonGroup(self)
@@ -143,6 +147,7 @@ class SettingsPage(QWidget):
         self.helper_setup_button = QPushButton("Установить / настроить помощник…")
         set_button_icon(self.helper_setup_button, "browser-helper")
         self.helper_setup_button.setAccessibleName("Настроить браузерный помощник")
+        self.helper_setup_button.setToolTip("Выбрать браузер, подготовить файлы помощника и проверить подключение.")
         self.helper_setup_button.clicked.connect(self.helperSetupRequested.emit)
         connection.body.addWidget(self.helper_setup_button, 0)
         root.addWidget(connection)
@@ -150,7 +155,9 @@ class SettingsPage(QWidget):
 
         data = SectionCard("Данные и резервная копия")
         self.open_data_folder_button = QPushButton("Открыть папку данных")
-        self.open_data_folder_button.setToolTip(str(self.repository.database_path.resolve().parent))
+        self.open_data_folder_button.setToolTip(
+            f"{self.repository.database_path.resolve().parent}\nПеред копированием папки закройте программу."
+        )
         self.open_data_folder_button.clicked.connect(self._open_data_folder)
         data.body.addWidget(self.open_data_folder_button)
         backup_hint = QLabel(
@@ -186,6 +193,10 @@ class SettingsPage(QWidget):
         return self.repository.get_setting(_NEXT_STEP_PANEL_KEY) != "0"
 
     def _update_next_step_panel_label(self) -> None:
+        self.next_step_panel_checkbox.setToolTip(
+            "Скрыть подсказки следующего шага. Команды останутся доступны."
+            if self.next_step_panel_checkbox.isChecked() else "Показывать следующий шаг под заголовком раздела."
+        )
         self.next_step_panel_checkbox.setText(
             "Включена" if self.next_step_panel_checkbox.isChecked() else "Выключена"
         )

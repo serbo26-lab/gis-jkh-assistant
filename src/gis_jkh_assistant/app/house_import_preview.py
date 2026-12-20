@@ -42,6 +42,7 @@ class HouseImportPreview(QDialog):
             self._row(owner, field, before, after)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Применить изменения")
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setToolTip("Сохранить показанные изменения в программе без отправки в ГИС.")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -107,6 +108,8 @@ class HouseMatchDialog(QDialog):
             combo.addItem("Выберите дом…", None)
             for house in houses:
                 combo.addItem(house.address, house.id)
+            combo.setToolTip("Выберите дом для всех указанных строк файла.")
+            combo.currentTextChanged.connect(combo.setToolTip)
             self.table.setCellWidget(index, 2, combo)
             self.choices.extend((source, combo) for source, _ in rows)
             combo.currentIndexChanged.connect(self._enabled)
@@ -116,12 +119,14 @@ class HouseMatchDialog(QDialog):
         self.apply = buttons.button(QDialogButtonBox.StandardButton.Ok)
         self.apply.setText("Проверить изменения")
         self.apply.setEnabled(False)
+        self.apply.setToolTip("Укажите дом для каждой группы строк.")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         body.addWidget(buttons)
 
     def _enabled(self):
         self.apply.setEnabled(bool(self.choices) and all(combo.currentData() for _, combo in self.choices))
+        self.apply.setToolTip("Сравнить значения перед сохранением." if self.apply.isEnabled() else "Укажите дом для каждой группы строк.")
 
     def accept(self):
         if self.choices and all(combo.currentData() for _, combo in self.choices):
