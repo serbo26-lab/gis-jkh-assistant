@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime
 
 from PySide6.QtCore import Signal, QUrl
 from PySide6.QtGui import QDesktopServices
@@ -30,6 +31,47 @@ _CONNECTION_RECOVERY_STEPS = (
     '3. Обновите вкладку ГИС. Если связи нет, перезапустите программу.\n'
     'Если помощник уже установлен, добавлять его повторно не нужно.'
 )
+
+
+def session_diagnostics(status) -> str:
+    if not (status.running and status.helper_connected and status.gis_page_ready):
+        return ""
+    details = []
+    tab_state = getattr(status, "session_tab_state", None)
+    if tab_state == "frozen":
+        details.append("Браузер приостановил вкладку ГИС ЖКХ. Откройте её для возобновления проверки.")
+    elif tab_state == "discarded":
+        details.append("Браузер выгрузил вкладку ГИС ЖКХ из памяти. Откройте её и дождитесь загрузки.")
+    last = getattr(status, "last_keep_alive_success_at", None)
+    if last:
+        try:
+            local = datetime.fromisoformat(last.replace("Z", "+00:00")).astimezone()
+        except (ValueError, OverflowError, OSError):
+            pass
+        else:
+            details.append(f"Последняя успешная проверка — {local:%d.%m.%Y %H:%M:%S}.")
+    gap = getattr(status, "last_probe_gap_seconds", None)
+    if gap:
+        hours, minutes = divmod(gap // 60, 60)
+        duration = f"{hours} ч {minutes} мин" if hours else f"{minutes} мин"
+        details.append(f"Последний перерыв между проверками — {duration}.")
+    if details and len(status.browser_names) > 1 and getattr(status, "session_browser", None):
+        details.insert(0, f"Проверка сессии в браузере {status.session_browser}")
+    return "\n".join(details)
+
+
+def _performance_help(browsers: tuple[str, ...]) -> str:
+    instructions = []
+    if "Microsoft Edge" in browsers:
+        instructions.append("Edge — Настройки → Система и производительность → Производительность.")
+    if "Google Chrome" in browsers or "Chromium" in browsers:
+        instructions.append("Chrome и Chromium — Настройки → Производительность (если раздел доступен).")
+    if not instructions:
+        return ""
+    return "\n".join([
+        "Если проверки прерываются в фоне, добавьте адрес кабинета в список всегда активных сайтов.",
+        *instructions, "Адреса кабинетов — https://my.dom.gosuslugi.ru и https://lk.dom.gosuslugi.ru.",
+    ])
 
 
 class SettingsPage(QWidget):
@@ -258,6 +300,7 @@ class SettingsPage(QWidget):
         self, text: str, *, helper_connected: bool | None = None,
         gis_page_ready: bool | None = None,
         session_renewal_failed: bool = False,
+        browsers: tuple[str, ...] = (),
     ) -> None:
         self.connection_status.setText(text)
         if helper_connected is None:
@@ -269,9 +312,11 @@ class SettingsPage(QWidget):
         session_problem = helper_connected and gis_page_ready and session_renewal_failed
         if session_problem:
             self.recover_connection_button.set_show_text("Как проверить сессию ГИС ЖКХ…")
+            performance = _performance_help(browsers)
             self.recovery_steps.setText(
                 SESSION_CONNECTION_GUIDANCE
                 + "\nЛокальная работа доступна. Повторная установка помощника не нужна."
+                + ("\n" + performance if performance else "")
             )
         else:
             self.recover_connection_button.set_show_text(

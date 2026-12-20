@@ -73,6 +73,32 @@ def test_session_failure_preserves_browser_connection_and_requires_checking_the_
     assert list(desktop.repository.connection.iterdump()) == before
 
 
+@pytest.mark.parametrize("browser,state,brief,help_text", [
+    ("Microsoft Edge", "frozen", "Вкладка приостановлена", "Система и производительность"),
+    ("Google Chrome", "discarded", "Вкладка выгружена", "Chrome и Chromium"),
+    ("Chromium", "frozen", "Вкладка приостановлена", "Chrome и Chromium"),
+])
+def test_suspended_tab_has_browser_guidance_and_last_check(desktop, monkeypatch, browser, state, brief, help_text):
+    from datetime import datetime
+
+    instant = "2026-10-17T12:52:11+00:00"
+    window, settings = _status(
+        desktop, monkeypatch, browser_names=(browser,), session_tab_state=state,
+        last_keep_alive_success_at=instant, last_probe_gap_seconds=12562,
+    )
+    assert window.integration_status.text() == brief
+    details = settings.connection_status.text()
+    assert "ГИС ЖКХ подключен" not in details
+    assert datetime.fromisoformat(instant).astimezone().strftime("%d.%m.%Y %H:%M:%S") in details
+    assert "3 ч 29 мин" in details
+    assert help_text in settings.recovery_steps.text()
+    assert "my.dom.gosuslugi.ru" in settings.recovery_steps.text()
+    assert "lk.dom.gosuslugi.ru" in settings.recovery_steps.text()
+    _status(desktop, monkeypatch, browser_names=(browser,), last_keep_alive_success_at="bad date")
+    assert window.integration_status.text() == "ГИС ЖКХ подключен"
+    assert "3 ч 29 мин" not in settings.connection_status.text()
+
+
 def test_session_recovery_clears_warning_and_keeps_local_work_and_navigation(
     desktop, monkeypatch,
 ):

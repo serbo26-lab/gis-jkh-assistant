@@ -33,7 +33,7 @@ from .management_fees_page import ManagementFeesPage
 from .organizations_page import OrganizationsPage
 from .planning_page import PlanningPage
 from .quality_page import QualityAssessmentPage
-from .settings_page import SESSION_CONNECTION_GUIDANCE, SettingsPage
+from .settings_page import SESSION_CONNECTION_GUIDANCE, SettingsPage, session_diagnostics
 from .sidebar_navigation import SidebarNavigation
 from .styles import apply_theme, color
 from .ui_scale import apply_layout_scale, scaled
@@ -904,9 +904,10 @@ class MainWindow(QMainWindow):
     def _refresh_integration_status(self) -> None:
         self._reload_pending_page_themes()
         status = self.integration_gateway.status()
+        tab_state = getattr(status, "session_tab_state", None)
         session_renewal_failed = bool(
             status.running and status.helper_connected and status.gis_page_ready
-            and status.session_keep_alive_error
+            and (status.session_keep_alive_error or tab_state)
         )
         intro = getattr(self, "helper_intro", None)
         if (
@@ -947,7 +948,8 @@ class MainWindow(QMainWindow):
                 text += f"\nДля выбора вкладки УО требуется {minimum}+"
                 tone = "warning"
             if session_renewal_failed:
-                text += "\nСессия: ошибка продления\n" + SESSION_CONNECTION_GUIDANCE
+                if not tab_state:
+                    text += "\nСессия: ошибка продления\n" + SESSION_CONNECTION_GUIDANCE
                 tone = "warning"
             elif helper_supports_organization_routing(status.helper_version):
                 if status.session_keep_alive_enabled:
@@ -960,8 +962,13 @@ class MainWindow(QMainWindow):
                  "Откройте вкладку ГИС ЖКХ" if not status.gis_page_ready else
                  "Помощник устарел" if "устарел" in text else
                  "Обновите браузерный помощник" if "требуется" in text.lower() else
+                 "Вкладка приостановлена" if tab_state == "frozen" else
+                 "Вкладка выгружена" if tab_state == "discarded" else
                  "Ошибка продления сессии" if status.session_keep_alive_error else
                  text.split("\n")[0])
+        diagnostics = session_diagnostics(status)
+        if diagnostics:
+            text += "\n" + diagnostics
         browser_names = status.browser_names
         browser_text = (
             ("Браузер: " if len(browser_names) == 1 else "Браузеры: ") + ", ".join(browser_names)
@@ -1001,6 +1008,7 @@ class MainWindow(QMainWindow):
             text, helper_connected=status.helper_connected,
             gis_page_ready=status.gis_page_ready,
             session_renewal_failed=session_renewal_failed,
+            browsers=browser_names,
         )
 
         self.houses_page._refresh_workflow()

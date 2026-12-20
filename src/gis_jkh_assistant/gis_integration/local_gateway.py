@@ -46,6 +46,9 @@ class IntegrationStatus:
     prepared_version: str | None = None
     helper_update_error: str | None = None
     helper_reloading: bool = False
+    session_tab_state: str | None = None
+    last_probe_gap_seconds: int | None = None
+    session_browser: str | None = None
 
 
 def _browser_name(user_agent: str) -> str | None:
@@ -133,11 +136,20 @@ class _GatewayState:
             fresh = [(seen, payload) for seen, payload in self.clients.values()
                      if time.monotonic() - seen < 35.0]
             managed = None
+            tab_state = gap = session_browser = None
             if fresh:
                 seen, payload = max(reversed(fresh), key=lambda pair: (
                     bool(pair[1].get("gisPageReady")) and helper_supports_organization_routing(pair[1].get("helperVersion")),
-                    bool(pair[1].get("gisPageReady")), pair[0],
+                    bool(pair[1].get("gisPageReady")),
+                    not pair[1].get("sessionTabState"), pair[0],
                 ))
+                if running and payload.get("gisPageReady"):
+                    session_browser = payload["_browser_name"]
+                    if payload.get("sessionTabState") in ("frozen", "discarded"):
+                        tab_state = payload["sessionTabState"]
+                    duration = payload.get("lastProbeGapSeconds")
+                    if isinstance(duration, int) and 480 <= duration <= 31_536_000:
+                        gap = duration
                 managed = bool(self.installation and payload.get("helperInstallation") == self.installation.installation_id)
                 self.last_seen = seen
                 self.gis_page_ready = bool(payload.get("gisPageReady"))
@@ -178,6 +190,9 @@ class _GatewayState:
                 prepared_version=self.installation.version if self.installation else None,
                 helper_update_error=update_error,
                 helper_reloading=bool(self.awaiting_reload) and not stalled,
+                session_tab_state=tab_state,
+                last_probe_gap_seconds=gap,
+                session_browser=session_browser,
             )
 
     def can_poll(self, instance: str | None) -> bool:
@@ -186,7 +201,8 @@ class _GatewayState:
                      if time.monotonic() - value[0] < 35.0}
             if instance:
                 client = fresh.get(instance)
-                return bool(client and client[1].get("gisPageReady"))
+                return bool(client and client[1].get("gisPageReady")
+                            and client[1].get("sessionTabState") not in ("frozen", "discarded"))
             # Compatibility for an old helper when it is the only participant.
             # An unidentifiable browser cannot take an identified client's work.
             return not any(key != "legacy" and value[1].get("gisPageReady") for key, value in fresh.items())
@@ -422,6 +438,8 @@ class LocalIntegrationGateway:
             raise IntegrationError(
                 "Откройте личный кабинет ГИС ЖКХ в браузере и обновите страницу."
             )
+        if status.session_tab_state:
+            raise IntegrationError("Откройте приостановленную или выгруженную вкладку ГИС ЖКХ и дождитесь загрузки.")
 
         if (payload or {}).get("organizationContext") and not helper_supports_organization_routing(
             status.helper_version

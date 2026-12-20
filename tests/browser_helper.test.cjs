@@ -747,6 +747,109 @@ test("repeated renewal cycles do not accumulate injections into an unresponsive 
   assert.equal(vm.runInContext("keepAliveTabRequests.size", context), 0, "a closed/non-GIS tab releases its pending entry");
 });
 
+test("protects only GIS tabs and restores only its own changes after navigation or disconnect", async () => {
+  const tabs = twoTabs();
+  tabs[0].autoDiscardable = true;
+  tabs[1].autoDiscardable = false;
+  tabs.push({ id: 3, url: "https://other.invalid/", autoDiscardable: true });
+  const { context } = helper(tabs);
+  const updates = [];
+  context.chrome.tabs.update = async (id, fields) => {
+    updates.push([id, fields.autoDiscardable]);
+    return Object.assign(tabs.find(tab => tab.id === id), fields);
+  };
+  context.fetch = async () => ({ ok: true });
+  await vm.runInContext("hello(true);", context);
+  await vm.runInContext("hello(true);", context);
+  assert.deepEqual(updates, [[1, false]]);
+  const original = tabs[0].url;
+  tabs[0].url = "https://other.invalid/";
+  await vm.runInContext("hello(true)", context);
+  assert.deepEqual(updates, [[1, false], [1, true]]);
+  tabs[0].url = original;
+  await vm.runInContext("hello(true)", context);
+  context.fetch = async () => { throw new Error("desktop closed"); };
+  await vm.runInContext("hello(true)", context);
+  assert.deepEqual(updates, [[1, false], [1, true], [1, false], [1, true]]);
+  assert.equal(tabs[1].autoDiscardable, false);
+});
+
+test("a resumed worker restores only the protection it previously set", async () => {
+  const { context } = helper([]);
+  const restored = [];
+  const changes = [];
+  context.chrome.storage = { session: {
+    get: async () => ({ protectedTabs: [42], lastProbeMs: 120000, lastSuccessMs: 119000 }),
+    set: async fields => changes.push(fields)
+  } };
+  context.chrome.tabs.update = async (id, fields) => restored.push([id, fields.autoDiscardable]);
+  context.fetch = async () => ({ ok: true });
+  const resumed = vm.createContext({ ...context });
+  vm.runInContext(source.replace(/\r?\npollLoop\(\);\r?\n/, "\n"), resumed);
+  await vm.runInContext("protectionReady", resumed);
+  assert.equal(vm.runInContext("lastKeepAliveSuccessMs", resumed), 119000);
+  await vm.runInContext("hello(true)", resumed);
+  assert.deepEqual(restored, [[42, true]]);
+  assert.equal(changes.at(-1).protectedTabs.length, 0);
+  assert.equal(vm.runInContext("lastProbeMs", resumed), null);
+});
+
+test("a missing or unsupported discard flag does not prevent renewal", async () => {
+  const tabs = twoTabs();
+  tabs[0].autoDiscardable = true;
+  const { context, executions } = helper(tabs);
+  context.chrome.tabs.update = async () => { throw new Error("not supported"); };
+  context.fetch = async () => ({ ok: true });
+  assert.equal(await vm.runInContext("hello(true)", context), true);
+  await vm.runInContext("maybeKeepSessionAlive()", context);
+  assert.equal(executions.length, 2);
+});
+
+test("a sleeping GIS tab is diagnosed and a three-hour gap survives a resumed check", async () => {
+  const tabs = [twoTabs()[0]];
+  const { context, executions } = helper(tabs);
+  const greetings = [];
+  context.now = 1000000;
+  context.fetch = async (_url, options) => {
+    greetings.push(JSON.parse(options.body));
+    return { ok: true };
+  };
+  vm.runInContext("Date.now = () => now", context);
+  await vm.runInContext("maybeKeepSessionAlive()", context);
+  tabs[0].frozen = true;
+  context.now += 3 * 3600000;
+  await vm.runInContext("maybeKeepSessionAlive()", context);
+  await vm.runInContext("hello()", context);
+  assert.equal(executions.length, 1);
+  assert.equal(greetings.at(-1).sessionTabState, "frozen");
+  assert.equal(greetings.at(-1).lastKeepAliveSuccessAt, new Date(1000000).toISOString());
+  tabs[0].frozen = false;
+  await vm.runInContext("hello()", context);
+  await vm.runInContext("maybeKeepSessionAlive()", context);
+  await vm.runInContext("hello()", context);
+  assert.equal(executions.length, 2);
+  assert.equal(greetings.at(-1).sessionKeepAliveError, null);
+  assert.equal(greetings.at(-1).lastProbeGapSeconds, 10800);
+  tabs.length = 0;
+  await vm.runInContext("hello()", context);
+  assert.equal(greetings.at(-1).lastProbeGapSeconds, null);
+  assert.equal(greetings.at(-1).lastKeepAliveSuccessAt, null);
+});
+
+test("frozen duplicate never delays the live organization or receives a command", async () => {
+  const tabs = twoTabs();
+  tabs[0].frozen = true;
+  const { context, executions } = routedHelper(tabs, new Map([[1, orgA], [2, orgB]]));
+  assert.equal(vm.runInContext("suspendedState", context)(tabs), null);
+  await vm.runInContext("maybeKeepSessionAlive()", context);
+  assert.equal(vm.runInContext("keepAliveError", context), null);
+  context.command = { type: "load_work_plan", payload: { organizationContext: orgB } };
+  await vm.runInContext("executeInGisTab(command)", context);
+  context.command.payload.organizationContext = orgA;
+  await assert.rejects(vm.runInContext("executeInGisTab(command)", context), /приостановил/);
+  assert.ok(executions.every(options => options.target.tabId === 2));
+});
+
 test("does not inject renewal scripts into discarded tabs", async () => {
   const { context, executions } = helper([{ ...twoTabs()[0], discarded: true }]);
   await vm.runInContext("maybeKeepSessionAlive()", context);
