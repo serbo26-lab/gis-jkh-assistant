@@ -41,6 +41,25 @@ def select(dialog, index):
     return dialog._worker
 
 
+def test_voting_form_labels_keep_original_protocol_data(page):
+    forms = ["MEETING", "IN_PERSON", "ABSENTEE", "FULL_PART_TIME", "Заочное голосование",
+             "NEW_FORM", None, "  "]
+    protocols = [dict(FIRST, votingForm=value) for value in forms]
+    window = agenda.FeeProtocolDialog(page, page, protocols)
+    try:
+        cells = [window.table.item(row, 2) for row in range(len(forms))]
+        assert [cell.text() for cell in cells] == [
+            "Собрание", "Очное", "Заочное", "Очно-заочное", "Заочное голосование",
+            "Не определена", "—", "—",
+        ]
+        assert "NEW_FORM" in cells[5].toolTip()
+        window.table.selectRow(0)
+        assert window.selected()["votingForm"] == "MEETING"
+    finally:
+        window.reject()
+        window.deleteLater()
+
+
 def test_switch_while_loading_ignores_stale_questions_and_keeps_source_text(dialog, qt_app):
     assert not dialog.choose.isEnabled() and dialog._worker is None
     assert dialog.table.item(0, 2).text() == "Очное"

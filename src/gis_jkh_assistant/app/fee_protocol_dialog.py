@@ -1,6 +1,7 @@
 """Read a single meeting agenda on demand, without changing the fee document."""
 from datetime import date
 from html import escape
+import re
 from uuid import UUID
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Slot
@@ -29,9 +30,24 @@ def _card_url(item):
     return QUrl(f"https://my.dom.gosuslugi.ru/organization-cabinet/#!/voting/card/view/{guid}?fromTab=3")
 
 
-def _form(value):
-    return {"IN_PERSON": "Очное", "ABSENTEE": "Заочное", "IN_PERSON_ABSENTEE": "Очно-заочное",
-            "FULL_TIME": "Очное", "PART_TIME": "Заочное", "FULL_PART_TIME": "Очно-заочное"}.get(value, value or "—")
+_VOTING_FORMS = {
+    "MEETING": "Собрание",
+    "IN_PERSON": "Очное",
+    "ABSENTEE": "Заочное",
+    "IN_PERSON_ABSENTEE": "Очно-заочное",
+    "FULL_TIME": "Очное",
+    "PART_TIME": "Заочное",
+    "FULL_PART_TIME": "Очно-заочное",
+}
+
+
+def _form_item(value):
+    form = str(value or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", form):
+        return QTableWidgetItem(form or "—")
+    item = QTableWidgetItem(_VOTING_FORMS.get(form, "Не определена"))
+    item.setToolTip(f"Код формы голосования в ГИС ЖКХ — {form}")
+    return item
 
 
 def _question_html(question):
@@ -80,9 +96,9 @@ class FeeProtocolDialog(QDialog):
                 day = date.fromisoformat(item["protocolDate"]).strftime("%d.%m.%Y")
             except (KeyError, ValueError, TypeError):
                 day = "—"
-            values = (item.get("protocolCode") or "Без номера", day, _form(item.get("votingForm")))
-            for column, value in enumerate(values):
-                self.table.setItem(row, column, QTableWidgetItem(str(value)))
+            self.table.setItem(row, 0, QTableWidgetItem(str(item.get("protocolCode") or "Без номера")))
+            self.table.setItem(row, 1, QTableWidgetItem(day))
+            self.table.setItem(row, 2, _form_item(item.get("votingForm")))
         layout.addWidget(self.table, 2)
         row_layout = QHBoxLayout()
         self.heading = QLabel("Повестка собрания")
