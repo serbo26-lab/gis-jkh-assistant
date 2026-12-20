@@ -11,6 +11,16 @@ STATUSES = {"LOCAL": "Локальный проект", "DRAFT": "Проект �
             "TERMINATED": "Аннулировано"}
 
 
+def fee_import_warning(result):
+    warnings = [
+        f"Договор № {item.get('number', 'без номера')}: {item.get('message', 'не прочитан')}"
+        for item in result.get("contractErrors") or []
+    ]
+    if result.get("protocolsUnavailable"):
+        warnings.append("Список протоколов ОСС не обновлён. Повторите загрузку позже.")
+    return " Частичная загрузка. " + " ".join(warnings) if warnings else ""
+
+
 def helper_supports_fees(version):
     try:
         parts = tuple(int(part) for part in str(version).split("."))
@@ -227,7 +237,13 @@ class ManagementFeeStore:
         contracts = {(c["versionGuid"], c["objectRootGuid"]): c for c in context["contracts"]}
         preserved = 0
         with self.connection.atomic():
-            self.save_context(house_id, {"contracts": context["contracts"], "protocols": context["protocols"]})
+            protocols = context["protocols"]
+            if context.get("protocolsUnavailable"):
+                # An unavailable directory is different from a confirmed empty list.
+                house = self.repository.get_house(house_id)
+                protocols = [item for item in self.context(house_id)["protocols"]
+                             if house and house.fias_house_guid in item.get("fiasHouseCodes", [])]
+            self.save_context(house_id, {"contracts": context["contracts"], "protocols": protocols})
             for envelope in context["records"]:
                 remote = envelope["record"]
                 contract = contracts.get((envelope["contractVersionGuid"], remote["managedObjectRootGuid"]))

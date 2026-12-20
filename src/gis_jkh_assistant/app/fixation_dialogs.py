@@ -5,7 +5,6 @@ from __future__ import annotations
 import mimetypes
 import sqlite3
 from .icons import bind_icons, set_button_icon
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -29,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from gis_jkh_assistant.database import Repository
-from gis_jkh_assistant.work_fixation import calculate_fact_total_cost
+from gis_jkh_assistant.work_fixation import calculate_fact_total_cost, validate_fact_numbers
 from .widgets import SafeComboBox
 from .workflow_widgets import style_danger_button
 from .error_messages import context_text, error_text
@@ -273,11 +272,13 @@ class AddUnplannedWorkDialog(QDialog):
             QDialogButtonBox.StandardButton.Save
             | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Добавить")
+        self.save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
+        self.save_button.setText("Добавить")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
         outer.addWidget(buttons)
 
         self.work_combo.currentIndexChanged.connect(self._update_work_type)
+        self.work_combo.currentIndexChanged.connect(self._update_save)
         self.mode_combo.currentIndexChanged.connect(self._mode_changed)
         self.price_edit.textChanged.connect(self._sync_fact_fields)
         self.amount_edit.textChanged.connect(self._sync_fact_fields)
@@ -329,6 +330,7 @@ class AddUnplannedWorkDialog(QDialog):
             return
         if self.mode_combo.currentData() == "total":
             self._manual_cost = self.cost_edit.text()
+            self._update_save()
             return
         calculated = calculate_fact_total_cost(
             self.price_edit.text().strip(),
@@ -340,6 +342,8 @@ class AddUnplannedWorkDialog(QDialog):
             self.cost_edit.setText(calculated or "")
         finally:
             self._syncing_fact_fields = False
+
+        self._update_save()
 
     def _add_photos(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
@@ -412,71 +416,38 @@ class AddUnplannedWorkDialog(QDialog):
         self.work_type_label.setText(option.get("workTypeName") or "—")
         self.unit_label.setText(option.get("unitName") or "—")
 
-    @staticmethod
-    def _decimal(text: str) -> Decimal:
-        normalized = text.replace("\u00a0", "").replace(" ", "").replace(",", ".")
-        return Decimal(normalized)
-
-    def _accept(self) -> None:
+    def _input_problem(self) -> str:
         if self.work_combo.currentIndex() < 0:
-            QMessageBox.warning(self, "Выберите работу", "Не выбрана внеплановая работа.")
-            return
-
-        count_text = self.count_edit.text().strip()
-        if count_text:
+            return "Выберите внеплановую работу."
+        count = self.count_edit.text().strip()
+        if count:
             try:
-                count = int(count_text)
-                if count < 0:
+                if int(count) < 0:
                     raise ValueError
             except ValueError:
-                QMessageBox.warning(
-                    self,
-                    "Проверьте количество",
-                    "Количество должно быть целым числом не меньше нуля.",
-                )
-                return
-
-        if self.mode_combo.currentData() == "detail":
-            price_text = self.price_edit.text().strip()
-            amount_text = self.amount_edit.text().strip()
-            if not price_text or not amount_text or not count_text:
-                QMessageBox.warning(
-                    self, "Заполните расчётные поля",
-                    "Введите цену, объём и количество: программа рассчитает стоимость.",
-                )
-                return
-            calculated = calculate_fact_total_cost(price_text, amount_text, count_text)
-            if calculated is None:
-                QMessageBox.warning(
-                    self, "Проверьте расчётные поля",
-                    "Цена, объём и количество должны быть неотрицательными числами, "
-                    "а количество — целым числом.",
-                )
-                return
-            self._sync_fact_fields()
-
-        if not self.cost_edit.text().strip():
-            QMessageBox.warning(
-                self,
-                "Укажите стоимость",
-                "Для внеплановой работы требуется фактическая стоимость. "
-                "Укажите ее вручную либо заполните цену, объем и количество "
-                "для автоматического расчета.",
-            )
-            return
-
+                return "Количество должно быть целым числом не меньше нуля."
+        cost_text = self.cost_edit.text().strip()
+        if not cost_text:
+            if self.mode_combo.currentData() == "detail":
+                return "Для расчёта укажите неотрицательные цену, объём и целое количество."
+            return "Укажите фактическую стоимость."
         try:
-            cost = self._decimal(self.cost_edit.text().strip())
-            if cost < 0:
-                raise InvalidOperation
-        except InvalidOperation:
-            QMessageBox.warning(
-                self,
-                "Проверьте стоимость",
-                "Стоимость должна быть неотрицательным числом.",
-            )
-            return
+            validate_fact_numbers(None, None, count, cost_text)
+        except ValueError as exc:
+            return str(exc)
+        return ""
 
+    def _update_save(self):
+        problem = self._input_problem()
+        self.save_button.setEnabled(not problem)
+        self.save_button.setToolTip(problem)
+
+    def _accept(self) -> None:
+        self._sync_fact_fields()
+        problem = self._input_problem()
+        if problem:
+            QMessageBox.warning(self, "Проверьте данные работы", problem)
+            return
         self.accept()
 
     def values(self) -> dict:

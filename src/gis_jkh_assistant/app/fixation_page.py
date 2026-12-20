@@ -36,7 +36,7 @@ from gis_jkh_assistant.work_fixation import (
     fact_validation_error,
     validate_fact_numbers,
 )
-from .monthly_commands import operation_months, source_months
+from .monthly_commands import apply_local_changes, operation_months, source_months
 from .icons import set_button_icon
 from gis_jkh_assistant.work_planning import active_months_for_work_list
 
@@ -551,7 +551,7 @@ class FixationPage(QWidget):
         count_text = text_at(5)
         try:
             fact_count = int(count_text) if count_text else None
-            if fact_count is not None and fact_count < 0:
+            if fact_count is not None and not 0 <= fact_count <= 2**63 - 1:
                 raise ValueError
         except ValueError:
             QMessageBox.warning(
@@ -706,7 +706,7 @@ class FixationPage(QWidget):
         count_text = self.table.item(cell.row(), 3).text().strip()
         try:
             fact_count = int(count_text) if count_text else None
-            if fact_count is not None and fact_count < 0:
+            if fact_count is not None and not 0 <= fact_count <= 2**63 - 1:
                 raise ValueError
         except ValueError:
             QMessageBox.warning(
@@ -842,8 +842,9 @@ class FixationPage(QWidget):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        for period in targets:
-            self.repository.clear_work_fixation_period(period.id)
+        ids = [period.id for period in targets]
+        if apply_local_changes(self, ids, self.repository.clear_work_fixation_period) is None:
+            return
         self._month_changed()
         self._refresh_year_status()
 
@@ -862,7 +863,8 @@ class FixationPage(QWidget):
             )
             if answer != QMessageBox.StandardButton.Yes:
                 return
-        self._copy_plan_to_fact(self._current_period_id)
+        if apply_local_changes(self, [self._current_period_id], self._copy_plan_to_fact) is None:
+            return
         self._load_table()
         self._refresh_period_status()
         self._refresh_year_status()
@@ -898,7 +900,7 @@ class FixationPage(QWidget):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
-        for month in months:
+        def fill_month(month):
             period = self.repository.get_or_create_work_fixation_period(
                 work_list_id=work_list.id,
                 year=year,
@@ -907,6 +909,8 @@ class FixationPage(QWidget):
             self.repository.refresh_work_fixation_plan_snapshot(period.id)
             self._copy_plan_to_fact(period.id)
 
+        if apply_local_changes(self, months, fill_month) is None:
+            return
         self._month_changed()
         self._refresh_year_status()
 
@@ -922,7 +926,8 @@ class FixationPage(QWidget):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        self.repository.clear_work_fixation_period(self._current_period_id)
+        if apply_local_changes(self, [self._current_period_id], self.repository.clear_work_fixation_period) is None:
+            return
         self._load_table()
         self._refresh_period_status()
         self._refresh_year_status()

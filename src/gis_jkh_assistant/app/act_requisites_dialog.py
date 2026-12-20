@@ -68,10 +68,11 @@ class ActPersonDialog(QDialog):
         self.gender.setCurrentIndex(self.gender.findData(person.get("gender") or inferred))
         form.addRow("Согласование текста" if organization else "Род ФИО для склонения", self.gender)
         suggest = QPushButton("Предложить склонение ФИО")
-        suggest.clicked.connect(lambda: self.edits["name_genitive"].setText(suggested_genitive(
-            self.edits["full_name"].text(), self.gender.currentData())))
-        self.edits["full_name"].editingFinished.connect(lambda: self.edits["name_genitive"].setText(
-            self.edits["name_genitive"].text() or suggested_genitive(self.edits["full_name"].text(), self.gender.currentData())))
+        self.suggest_button = suggest
+        self._last_suggestion = suggested_genitive(name, self.gender.currentData())
+        suggest.clicked.connect(lambda: self._suggest_name(force=True))
+        self.edits["full_name"].editingFinished.connect(self._suggest_name)
+        self.gender.currentIndexChanged.connect(lambda: self._suggest_name())
         form.addRow("", suggest)
         self.basis = QComboBox()
         self.basis.addItems(["Выберите основание…", "Устав", "Доверенность", "Иное"] if organization else
@@ -94,11 +95,49 @@ class ActPersonDialog(QDialog):
         scroll.setWidget(content)
         root.addWidget(scroll, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Сохранить")
+        self.save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
+        self.save_button.setText("Сохранить")
+        self.validation = QLabel()
+        self.validation.setTextFormat(Qt.TextFormat.PlainText)
+        self.validation.setWordWrap(True)
+        root.addWidget(self.validation)
+        self.basis.currentIndexChanged.connect(self._update_fields)
+        for edit in self.edits.values():
+            edit.textChanged.connect(self._update_fields)
+        self._update_fields()
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
+
+    def _update_fields(self):
+        self.suggest_button.setEnabled(bool(self.edits["full_name"].text().strip()))
+        selected = self.basis.currentIndex() > 0
+        custom = bool(self.edits["basis_text"].text().strip())
+        self.edits["basis_text"].setEnabled(selected or custom)
+        # Keep existing details accessible for corrections without discarding them.
+        structured = selected and self.basis.currentText() != "Иное" and not custom
+        for key in ("basis_number", "basis_date"):
+            edit = self.edits[key]
+            edit.setEnabled(structured or bool(edit.text().strip()))
+        try:
+            self.values()
+        except ValueError as exc:
+            message = str(exc)
+        else:
+            message = ""
+        self.save_button.setEnabled(not message)
+        if not message and custom:
+            message = "В акт войдёт полный текст основания. Номер и дата отдельно не добавляются."
+        self.validation.setText(message)
+        self.validation.setVisible(bool(message))
+
+    def _suggest_name(self, *, force=False):
+        edit = self.edits["name_genitive"]
+        suggestion = suggested_genitive(self.edits["full_name"].text(), self.gender.currentData())
+        if force or not edit.text() or edit.text() == self._last_suggestion:
+            edit.setText(suggestion)
+        self._last_suggestion = suggestion
 
     def _position_changed(self):
         edit = self.edits["position_genitive"]

@@ -43,7 +43,8 @@ def observe_worker(worker, page):
     if page is None:
         return
     hook = getattr(page.window(), "_observe_context_operation", None)
-    strip = getattr(page, "operation_status", None)
+    # The modal preview owns its status. Still track the worker through window close.
+    strip = None if worker.command_type == "load_fee_protocol_agenda" else getattr(page, "operation_status", None)
     if strip is None or not hasattr(strip, "bind_worker"):
         if hook:
             hook(page, worker)

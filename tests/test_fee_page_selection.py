@@ -1,8 +1,9 @@
 """Explicit checked periods, action availability and local removal on fictional data."""
+import sqlite3
 from copy import deepcopy
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QDate, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QMessageBox
 
@@ -204,3 +205,115 @@ def test_annulled_row_delete_confirmation_explains_reload(desktop, monkeypatch):
     page.delete_button.click()
     assert not page.store.list(desktop.house.id)
     assert "повторной загрузке" in confirmations[0]
+
+
+def test_autosave_updates_summary_when_switching_periods(desktop, monkeypatch):
+    page = fees.fee_page(desktop, monkeypatch)
+    page.store.import_remote(desktop.house.id, fees.context(fees.remote()))
+    draft = page.store.list(desktop.house.id)[0]["id"]
+    other = page.store.save_local(desktop.house.id, dict(fees.DOCUMENT, start="2025-01-01", end="2025-12-31"))
+    page._refresh_table(draft)
+    _check(page, draft)
+    page.amount_edit.setText("19.75")
+    page.table.setCurrentCell(1, 2)
+    desktop.app.processEvents()
+    assert page._record_id == other
+    assert page._selected_record_ids() == [draft]
+    assert page.store.get(draft)["document"]["amount"] == "19.75"
+    assert page.table.item(0, 2).text() == "19.75"
+    assert "локальные правки" in page.table.item(0, 5).text()
+
+
+def test_reverting_input_keeps_gis_draft_clean(desktop, monkeypatch):
+    page = fees.fee_page(desktop, monkeypatch)
+    page.store.import_remote(desktop.house.id, fees.context(fees.remote()))
+    page._refresh_table()
+    before = page._record()
+    page.amount_edit.setText("17")
+    page.amount_edit.setText(before["document"]["amount"])
+    assert page.flush_pending_changes()
+    assert page._record() == before
+    assert not page.local_button.isEnabled()
+    assert page.approve_button.text() == "Разместить…"
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_cancel_after_save_failure_restores_form_and_unblocks_navigation(desktop, monkeypatch, remote):
+    page = fees.fee_page(desktop, monkeypatch)
+    if remote:
+        page.store.import_remote(desktop.house.id, fees.context(fees.remote()))
+    else:
+        page.store.save_local(desktop.house.id, fees.DOCUMENT)
+    page._refresh_table()
+    before = page._record()
+    page.amount_edit.setText("17")
+
+    def fail(*args):
+        raise sqlite3.OperationalError("test")
+
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: QMessageBox.StandardButton.Ok)
+    with monkeypatch.context() as patch:
+        patch.setattr(page.store, "save_local", fail)
+        assert not page.flush_pending_changes()
+    assert page.has_pending_save_error()
+    assert page.cancel_edit_button.isVisibleTo(page)
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    page.cancel_edit_button.click()
+    assert page.amount_edit.text() == "17"
+    assert page.has_pending_save_error()
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    page.cancel_edit_button.click()
+    assert not page.has_pending_save_error()
+    assert page.amount_edit.text() == before["document"]["amount"]
+    assert page._record() == before
+    assert page._worker is None
+
+
+def test_correcting_dates_clears_warning_and_resorts_on_autosave(desktop, monkeypatch):
+    page = fees.fee_page(desktop, monkeypatch)
+    current = page.store.save_local(desktop.house.id, fees.DOCUMENT)
+    other = page.store.save_local(desktop.house.id, dict(fees.DOCUMENT, start="2019-01-01", end="2019-12-31"))
+    page._refresh_table(other)
+    _check(page, other)
+    assert "выходит за срок" in page.reason.text()
+    page.end_edit.setDate(QDate(2027, 12, 31))
+    page.start_edit.setDate(QDate(2027, 1, 1))
+    assert "выходит за срок" not in page.reason.text()
+    page.table.setCurrentCell(0, 1)
+    desktop.app.processEvents()
+    assert page._record_id == current
+    assert page.table.currentRow() == 1
+    assert page._selected_record_ids() == [other]
+    assert page.table.item(0, 1).text() == "01.01.2027 — 31.12.2027"
+    assert "проверьте даты" not in page.table.item(0, 5).text()
+
+
+def test_clicking_a_checkbox_during_date_edit_keeps_the_target_period(desktop, monkeypatch):
+    page = fees.fee_page(desktop, monkeypatch)
+    first = page.store.save_local(desktop.house.id, fees.DOCUMENT)
+    second = page.store.save_local(desktop.house.id, dict(fees.DOCUMENT, start="2025-01-01", end="2025-12-31"))
+    page._refresh_table(first)
+    desktop.app.processEvents()
+    page.start_edit.setDate(QDate(2024, 1, 1))
+    page.end_edit.setDate(QDate(2024, 12, 31))
+    rect = page.table.visualItemRect(page.table.item(1, 0))
+    point = rect.topLeft() + QPoint(10, rect.height() // 2)
+    QTest.mouseClick(page.table.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    assert page._selected_record_ids() == [second]
+    assert page._record_id == first
+    assert page.local_button.isEnabled()
+    rect = page.table.visualItemRect(page.table.item(1, 1))
+    QTest.mousePress(page.table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+    desktop.app.processEvents()
+    QTest.mouseRelease(page.table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+    page.amount_edit.setText("23.45")
+    QTest.qWait(100)
+    assert page.table.currentRow() == 0
+    assert page._record_id == second
+    assert page.amount_edit.text() == "23.45"
+    assert page._selected_record_ids() == [second]
+    captured = []
+    monkeypatch.setattr(FeeQueueDialog, "exec", lambda dialog: captured.extend(dialog.jobs) or QDialog.DialogCode.Rejected)
+    page.bulk_save_button.click()
+    assert [job.record_id for job in captured] == [second]
+    assert page.store.get(second)["document"]["amount"] == "23.45"

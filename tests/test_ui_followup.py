@@ -1,6 +1,7 @@
 """The user's second walkthrough: command placement and expandable guidance."""
 
 from dataclasses import replace
+from time import monotonic
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
@@ -68,9 +69,17 @@ def test_composition_commands_are_direct_and_beside_the_table(desktop):
         assert not page.composition_actions.isVisibleTo(page)
         assert page.preparation_bar.y() < page.details_card.y()
         assert page.editing_bar.geometry().bottom() < page.items_table.y()
-        left, right = page.editing_bar.groups
-        assert not left.geometry().intersects(right.geometry())
-        assert right.geometry().right() <= page.editing_bar.width()
+        assert page.items_card.geometry().bottom() < page.export_group.y()
+        assert page.export_group.geometry().bottom() < page.danger_group.y()
+        assert page.project_save_button.parentWidget() is page.export_group
+        assert page.delete_button.parentWidget() is page.danger_group
+        assert page.cancel_gis_button.parentWidget() is page.danger_group
+        page.list_selector.setFocus()
+        QTest.keyClick(page.list_selector, Qt.Key_Tab)
+        assert page.creation_toggle.hasFocus()
+        page.sync_gis_button.setFocus()
+        QTest.keyClick(page.sync_gis_button, Qt.Key_Tab)
+        assert page.delete_button.hasFocus()
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
@@ -231,6 +240,10 @@ def test_downstream_visual_order_and_bounds(desktop):
                 else:
                     controls.append(page.acts_commands_group)
                 controls.extend((page.export_group, page.danger_group))
+            # Wrapped command rows and the splitter update on successive Qt events.
+            deadline = monotonic() + 2
+            while page.page_content.height() < page.page_content.minimumSizeHint().height() and monotonic() < deadline:
+                QTest.qWait(20)
             bottom = 0
             for control in controls:
                 pos = control.mapTo(page.page_content, QPoint(0, 0))

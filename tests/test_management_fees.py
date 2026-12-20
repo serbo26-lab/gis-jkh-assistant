@@ -422,6 +422,17 @@ def test_direct_published_edit_recovers_the_saved_draft_if_placement_is_not_conf
     assert page.approve_button.text() == "Разместить…"
 
 
+def test_protocol_failure_shows_partial_import_instead_of_zero_protocols(desktop, monkeypatch):
+    page = fee_page(desktop, monkeypatch)
+    page._loaded(dict(context(remote(status="APPROVED")), protocols=[], protocolsUnavailable=True))
+    assert page.store.context(desktop.house.id)["protocols"] == [PROTOCOL]
+    assert page.operation_status.property("tone") == "warning"
+    text = page.operation_status.label.text()
+    assert "сведений о плате: 1" in text
+    assert "протоколов ОСС не обновлён" in text
+    assert "протоколов: 0" not in text.lower()
+
+
 def test_published_amendment_can_be_cancelled_locally(desktop, monkeypatch):
     page = fee_page(desktop, monkeypatch)
     page.store.import_remote(desktop.house.id, context(remote(status="APPROVED")))

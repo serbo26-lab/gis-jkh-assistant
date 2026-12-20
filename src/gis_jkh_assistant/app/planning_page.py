@@ -416,7 +416,7 @@ class PlanningPage(QWidget):
         text = cell.text().strip()
         try:
             count = int(text) if text else 0
-            if count < 0:
+            if not 0 <= count <= 2**63 - 1:
                 raise ValueError
         except ValueError:
             QMessageBox.warning(
@@ -631,7 +631,13 @@ class PlanningPage(QWidget):
             for item in items
             for month in range(1, 13)
         ]
-        self.repository.apply_work_plan_distribution(self._current_plan_id, rows)
+        try:
+            self.repository.apply_work_plan_distribution(self._current_plan_id, rows)
+        except (sqlite3.DatabaseError, ValueError) as exc:
+            QMessageBox.warning(self, "Не удалось очистить план", error_text(
+                exc, context=context_text(self), effect="Количество работ и даты остались без изменений.",
+            ))
+            return
         self._load_table()
 
     def _refresh_row_total(self, row: int) -> None:

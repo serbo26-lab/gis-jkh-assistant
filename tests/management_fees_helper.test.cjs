@@ -13,6 +13,9 @@ const protocol = {votingGuid: "protocol-root-old", votingVersionGuid: "protocol-
   fiasHouseCodes: ["fias-house"]};
 const document = {contract, amount: "15.12", start: "2026-01-01", end: "2026-12-31", protocol};
 
+const agendaIds = {votingGuid: "00000000-0000-4000-8000-000000000001",
+  votingVersionGuid: "00000000-0000-4000-8000-000000000002"};
+
 function fixture(options = {}) {
   const calls = [];
   const object = {rootEntityGuid: "object-root", fiasHouseAddress: {houseRef: {code: "fias-house"}},
@@ -31,7 +34,15 @@ function fixture(options = {}) {
     const contracts = options.contracts || [contractDto];
     if (url.endsWith("/documents/search")) return {data: contracts.map(c => ({...c, managementOrgOgrn: org.ogrn, totalCount: contracts.length}))};
     if (url.includes("/managements/versions/")) return {data: contracts.find(c => url.endsWith(c.versionInfoDTO.guid))};
-    if (url.includes("/protocol/search-lite")) return {data: options.protocolPage || {items: state.protocols, total: state.protocols.length}};
+    if (method === "GET" && url === "/voting/api/rest/services/protocol/" + agendaIds.votingGuid) {
+      return {data: options.agenda};
+    }
+    const protocolSearch = url.match(/^\/voting\/api\/rest\/services\/protocol\/search-lite\?page=(\d+)&itemsPerPage=10$/);
+    if (protocolSearch && method === "POST") {
+      if (options.protocolError) throw {config, ...options.protocolError};
+      const offset = (Number(protocolSearch[1]) - 1) * 10;
+      return {data: options.protocolPage || {items: state.protocols.slice(offset, offset + 10), total: state.protocols.length}};
+    }
     if (url.startsWith(base + "/search;")) {
       if (options.feeLists?.[config.data.agreementRootGuid]) return {data: options.feeLists[config.data.agreementRootGuid]};
       const records = state.records.filter(r => r.agreementRootGuid === config.data.agreementRootGuid);
@@ -117,6 +128,52 @@ for (const oldResponse of [{items: null, totalCount: 0}, {totalCount: "0"}, {unk
     assert.match(protocolsCall.headers["State-GUID"], /contract-version/);
   });
 }
+
+test("protocol search uses the GIS query string and filters on every page", async () => {
+  const protocols = Array.from({length: 11}, (_, i) => ({
+    ...protocol, votingGuid: `root-${i}`, votingVersionGuid: `version-${i}`,
+  }));
+  const f = fixture({protocols});
+  const reply = await f.run("load_management_fees");
+  assert.equal(reply.ok, true, reply.error);
+  assert.deepEqual(reply.result.protocols.map(p => p.votingGuid), protocols.map(p => p.votingGuid));
+  const queries = f.calls.filter(c => c.url.includes("/protocol/search-lite"));
+  assert.deepEqual(queries.map(c => c.url), [
+    "/voting/api/rest/services/protocol/search-lite?page=1&itemsPerPage=10",
+    "/voting/api/rest/services/protocol/search-lite?page=2&itemsPerPage=10",
+  ]);
+  for (const query of queries) {
+    assert.deepEqual(query.data, {fiasHouseCodes: ["fias-house"], eligible: true,
+      meetingTypes: ["OWNERS"], questionTypeCodes: ["12.1", "15.1"], decisionIsMade: true});
+  }
+  assert.equal(writes(f.calls).length, 0);
+});
+
+test("voting service failure preserves fees and their basis but never authorizes a write", async () => {
+  const data = {title: "VtRuntimeException", exception: {stackTrace: ["internal"]}};
+  for (const protocolError of [{status: 400, data}, {status: 500, data: JSON.stringify(data)}, {status: 503}]) {
+    const f = fixture({protocolError, records: [remote({status: "APPROVED"})]});
+    const reply = await f.run("load_management_fees");
+    assert.equal(reply.ok, true, reply.error);
+    assert.equal(reply.result.protocolsUnavailable, true);
+    assert.deepEqual(reply.result.protocols, []);
+    assert.equal(reply.result.records[0].record.ownerVotingList[0].votingGuid, protocol.votingGuid);
+    for (const type of ["load_fee_protocols", "save_management_fee_project", "save_and_approve_management_fee"]) {
+      const failed = await f.run(type);
+      assert.equal(failed.ok, false);
+      assert.match(failed.error, /список протоколов/);
+      assert.doesNotMatch(failed.error, /stackTrace|VtRuntimeException/);
+    }
+    assert.equal(writes(f.calls).length, 0);
+  }
+});
+
+test("a rejected session during protocol lookup still fails the import", async () => {
+  for (const status of [401, 403]) {
+    const f = fixture({protocolError: {status, data: "Access denied"}});
+    assert.equal((await f.run("load_management_fees")).ok, false);
+  }
+});
 
 test("absent fee list with absent count is not reported as an empty successful import", async () => {
   const f = fixture({feeLists: {"contract-root": {items: null}}});
@@ -408,3 +465,42 @@ for (const editing of [false, true]) {
     });
   }
 }
+
+test("agenda requests only the selected meeting and returns original text, votes and no personal data", async () => {
+  const name = "  Вопрос № 8: <текст> & условия договора  ";
+  const f = fixture({agenda: {...agendaIds, voteInitiators: ["private"], hasQuestionsWithDecision: false,
+    madeDecisionList: [{question: {questionNumber: 8, questionName: name, hasDecision: false},
+      votingResume: "DECISION_IS_MADE", votingResultTrue: "246.8", votingResultFalse: 0,
+      votingResultAbstent: "0", participants: ["private"]},
+      {question: {questionName: "Ещё один вопрос"}}]}});
+  const reply = await f.run("load_fee_protocol_agenda", agendaIds);
+  assert.equal(reply.ok, true, reply.error);
+  assert.deepEqual(reply.result, {...agendaIds, questions: [
+    {number: "8", text: name, result: "DECISION_IS_MADE", yes: "246.8", no: "0", abstained: "0"},
+    {number: "", text: "Ещё один вопрос", result: "", yes: "", no: "", abstained: ""}]});
+  assert.ok(f.calls.every(c => c.method === "GET"));
+  assert.equal(f.calls.filter(c => c.url.includes("/voting/")).length, 1);
+});
+
+test("missing agenda is distinct from malformed or mismatched data", async () => {
+  for (const madeDecisionList of [undefined, null, []]) {
+    const f = fixture({agenda: {...agendaIds, madeDecisionList}});
+    const reply = await f.run("load_fee_protocol_agenda", agendaIds);
+    assert.deepEqual(reply.result, {...agendaIds, questions: []});
+  }
+  for (const invalid of [{votingVersionGuid: "other"}, {votingGuid: "other"}, {cancelled: true},
+    {fiasHouseCodes: ["other"]}, {madeDecisionList: {}}, {madeDecisionList: [{question: {}}]}]) {
+    const f = fixture({agenda: {...agendaIds, ...invalid}});
+    assert.equal((await f.run("load_fee_protocol_agenda", agendaIds)).ok, false);
+  }
+  const f = fixture();
+  assert.equal((await f.run("load_fee_protocol_agenda", {...agendaIds, votingGuid: "../other"})).ok, false);
+  assert.ok(!f.calls.some(c => c.url.includes("/voting/")));
+});
+
+test("the protocol list includes voting form without prefetching meeting cards", async () => {
+  const f = fixture({protocols: [{...protocol, votingForm: "Очное голосование"}]});
+  const reply = await f.run("load_fee_protocols");
+  assert.equal(reply.result.protocols[0].votingForm, "Очное голосование");
+  assert.equal(f.calls.filter(c => c.url.includes("/voting/")).length, 1);
+});

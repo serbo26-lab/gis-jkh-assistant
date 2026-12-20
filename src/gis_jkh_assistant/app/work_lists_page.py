@@ -199,7 +199,7 @@ class WorkListsPage(QWidget):
 
         self.template_combo.blockSignals(True)
         self.template_combo.clear()
-        self.template_combo.addItem("Пустой перечень", None)
+        self.template_combo.addItem("Без шаблона", None)
         if organization_id:
             for template in self.repository.list_work_templates(organization_id):
                 legacy_basic = (
@@ -214,6 +214,7 @@ class WorkListsPage(QWidget):
             if index >= 0:
                 self.template_combo.setCurrentIndex(index)
         self.template_combo.blockSignals(False)
+        self._refresh_workflow()
 
     def _house_changed(self) -> None:
         if self.flush_pending_changes() is False:
@@ -548,18 +549,7 @@ class WorkListsPage(QWidget):
         if not source:
             return
 
-        target_year, ok = QInputDialog.getInt(
-            self,
-            "Создать на основе выбранного",
-            "Год нового перечня:",
-            self._creation_year(),
-            2015,
-            2100,
-            1,
-        )
-        if not ok:
-            return
-
+        target_year = self._creation_year()
         try:
             cloned = self.repository.clone_work_list(source.id, target_year)
         except ValueError as exc:
@@ -569,7 +559,6 @@ class WorkListsPage(QWidget):
                 error_text(exc, context=context_text(self)),
             )
             return
-        self.year_spin.setValue(target_year)
         self.refresh_work_lists(select_id=cloned.id)
 
     def _work_list_changed(self, current: QListWidgetItem | None, _previous=None) -> None:
@@ -750,8 +739,11 @@ class WorkListsPage(QWidget):
                     self.end_year.setValue(old_end_year)
                 finally:
                     self._loading = False
-            self._period_dirty = False
-            return True
+            self._period_dirty = self._save_failed = False
+            self._restore_editor_context()
+            self.retry_save_button.setVisible(bool(self._pending_items))
+            self._refresh_gis_action_buttons()
+            return False
 
         self._loaded_period = (start_year, start_month, end_year, end_month)
         self._period_dirty = False
@@ -1687,6 +1679,10 @@ class WorkListsPage(QWidget):
             )
 
             if not preview.new_rows and not preview.linked_rows:
+                self.operation_status.outcome(
+                    "Нет перечней для загрузки. Локальные данные сохранены.",
+                    tone="warning" if preview.conflicts or preview.unmatched else "muted",
+                )
                 details = ""
                 if preview.conflicts:
                     details = "\n\n" + "\n".join(preview.conflicts[:3])
@@ -1705,6 +1701,7 @@ class WorkListsPage(QWidget):
                 "Существующие локальные перечни автоматически не перезаписываются.",
             )
             if answer != QMessageBox.StandardButton.Yes:
+                self.operation_status.outcome("Загрузка перечней отменена. Локальные данные сохранены.")
                 return
 
             applied = apply_gis_work_list_sync(self.repository, preview)
@@ -1715,6 +1712,10 @@ class WorkListsPage(QWidget):
                 f"Добавлено перечней: {applied.imported}\n"
                 f"Обновлено статусов: {applied.updated}\n"
                 f"Конфликтов пропущено: {len(preview.conflicts)}"
+            )
+            self.operation_status.outcome(
+                result_text.replace("\n", ". ") + (f". Ошибок: {len(applied.errors)}" if applied.errors else ""),
+                tone="warning" if applied.errors or preview.conflicts or preview.unmatched else "success",
             )
             if applied.errors:
                 result_text += (

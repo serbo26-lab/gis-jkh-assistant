@@ -18,13 +18,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .action_layout import ActionFlowLayout, PairedActionBar
+from .action_layout import ActionFlowLayout
 from .page_layouts import command, command_menu, context_for, page_root, table, viewport_table, workspace_card
 from .icons import bind_icons, set_action_icon, set_button_icon, set_search_icon
 from .registry_workflow import check_work_list, refresh_work_lists, replace_from_template
 from .widgets import SafeComboBox, SafeSpinBox, ensure_combo_chevron
 from .workflow_widgets import (
     ActionMenuButton,
+    CommandGroup,
     OperationStatus,
     SectionCard,
     WorkflowPanel,
@@ -144,15 +145,17 @@ def build_work_lists(page):
     page.year_spin.setMinimumWidth(130)
     page.template_combo = SafeComboBox()
     creation_form.addRow("Год нового перечня", page.year_spin)
-    creation_form.addRow("Начальный состав", page.template_combo)
+    creation_form.addRow("Шаблон", page.template_combo)
     creation.body.addLayout(creation_form)
     command(page, "create_button", "Создать перечень", page._create_work_list)
     command(
         page, "create_from_current_button", "Копировать выбранный", page._clone_current_work_list
     )
     command(page, "templates_button", "Шаблоны пользователя…", page._manage_templates)
-    for button in (page.create_from_current_button, page.create_button):
-        creation.actions.addWidget(button)
+    creation_buttons = ActionFlowLayout()
+    creation.body.addLayout(creation_buttons)
+    for button in (page.create_button, page.create_from_current_button):
+        creation_buttons.addWidget(button)
         button.show()
     creation.hide()
     page.creation_toggle.toggled.connect(creation.setVisible)
@@ -322,23 +325,28 @@ def build_work_lists(page):
     page.registry_danger.add_command(page.cancel_gis_button, when=cancellation_visible)
     page.registry_danger.setParent(page.command_host)
     page.registry_danger.hide()
-    page.preparation_bar = PairedActionBar(
-        (page.creation_toggle, page.directory_button, page.load_export_template_button,
-         page.load_gis_lists_button, page.files_actions_button),
-        (page.delete_button, page.cancel_gis_button),
-    )
-    page.preparation_bar.groups[0].setAccessibleName("Подготовка перечня")
-    page.preparation_bar.groups[1].setAccessibleName("Удаление и отмена выбранного перечня")
+    preparation = (page.creation_toggle, page.load_gis_lists_button, page.directory_button,
+                   page.load_export_template_button, page.files_actions_button)
+    editing = (page.add_works_button, page.remove_works_button, page.replace_from_template_button,
+               page.clear_works_button, page.templates_button, page.save_as_template_button,
+               page.lazy_fill_button)
+    export = (page.project_save_button, page.approve_gis_button, page.sync_gis_button)
+    destructive = (page.delete_button, page.cancel_gis_button)
+
+    def actions(caption, commands):
+        group = CommandGroup(caption, inline=True)
+        for button in commands:
+            button.setProperty("compactCommand", True)
+            group.actions.addWidget(button)
+            button.show()
+        return group
+
+    page.preparation_bar = actions("Подготовка перечня", preparation)
     root.insertWidget(root.indexOf(page.context_status) + 1, page.preparation_bar)
-    page.editing_bar = PairedActionBar(
-        (page.add_works_button, page.remove_works_button, page.replace_from_template_button,
-         page.clear_works_button, page.templates_button, page.save_as_template_button,
-         page.lazy_fill_button),
-        (page.project_save_button, page.approve_gis_button, page.sync_gis_button),
-    )
-    page.editing_bar.groups[0].setAccessibleName("Редактирование состава перечня")
-    page.editing_bar.groups[1].setAccessibleName("Размещение перечня в ГИС")
+    page.editing_bar = actions("Состав перечня", editing)
     page.items_card.body.addWidget(page.editing_bar)
+    page.export_group = actions("Обмен с ГИС ЖКХ", export)
+    page.danger_group = actions("Удаление и отмена", destructive)
     page.remove_works_button.setText("Удалить строку")
     page.replace_from_template_button.setText("Заменить состав по шаблону…")
     page.lazy_fill_button.setText("Распределение суммы…")
@@ -358,6 +366,8 @@ def build_work_lists(page):
     page.items_card.body.addWidget(hint)
     root.addWidget(page.network_hint)
     root.addWidget(page.items_card, 1)
+    root.addWidget(page.export_group)
+    root.addWidget(page.danger_group)
     # Only the editable period is above the composition; technical details stay optional.
     root.insertWidget(root.indexOf(page.workflow), details)
     page.organization_combo.currentIndexChanged.connect(page._organization_changed)
@@ -370,11 +380,15 @@ def build_work_lists(page):
     page.items_table.itemSelectionChanged.connect(lambda: refresh_row_selection(page))
     page.items_table.itemChanged.connect(page._item_changed)
     page.creation_toggle.toggled.connect(lambda: refresh_work_lists(page))
+    page.template_combo.currentIndexChanged.connect(page._refresh_workflow)
     page._view_mode = "normal"
     page._set_editor_enabled(False)
     from .work_list_selector import install_selector
-    install_selector(page, root, page.work_lists)
-    # Creation belongs to preparation beside the selected registry, not the title.
+    install_selector(page, root, page.work_lists, following_controls=(
+        *preparation, page.year_spin, page.template_combo, page.create_button, page.create_from_current_button,
+        page.start_month, page.start_year, page.end_month, page.end_year, page.details_more_toggle,
+        *editing, page.items_table, *export, *destructive,
+    ))
 
 
 def mirror_registry(page):

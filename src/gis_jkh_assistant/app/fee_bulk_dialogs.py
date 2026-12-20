@@ -12,6 +12,7 @@ from gis_jkh_assistant.fee_bulk import (
     apply_amendments, available_protocols, create_projects, prepare_amendments, prepare_candidates, prepare_jobs,
 )
 from .fee_bulk_queue import LABELS
+from .fee_protocol_dialog import choose_protocol
 from .icons import set_button_icon
 from .widgets import SafeComboBox
 
@@ -22,6 +23,23 @@ def _display_date(value):
 
 def _protocol_label(protocol):
     return f"№ {protocol.get('protocolCode', '')} от {_display_date(protocol.get('protocolDate'))}" if protocol else "Не выбран"
+
+
+def _agenda_button(dialog):
+    combo = dialog.protocol_combo
+    button = QPushButton("Выбрать с повесткой…")
+    button.setAutoDefault(False)
+    set_button_icon(button, "services")
+
+    def preview():
+        protocols = [combo.itemData(i) for i in range(1, combo.count())]
+        chosen = choose_protocol(dialog, dialog.page, protocols, combo.currentData())
+        if chosen:
+            combo.setCurrentIndex(protocols.index(chosen) + 1)
+
+    button.clicked.connect(preview)
+    button.setEnabled(combo.count() > 1)
+    return button
 
 
 def _table(headers):
@@ -238,6 +256,8 @@ class FeeGenerationDialog(QDialog):
         self.protocol_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.protocol_combo.setPlaceholderText("Выберите общее основание или отложите выбор")
         protocol_row.addWidget(self.protocol_combo, 1)
+        self.agenda_button = _agenda_button(self)
+        protocol_row.addWidget(self.agenda_button)
         layout.addLayout(protocol_row)
         basis_hint = QLabel("Выбранный протокол подставится во все новые проекты этого дома. Его можно изменить в отдельном проекте. "
                             "Без подходящего протокола отправка в ГИС запрещена.")
@@ -283,6 +303,7 @@ class FeeGenerationDialog(QDialog):
         index = next((i for i in range(self.protocol_combo.count()) if self.protocol_combo.itemData(i) == old), -1)
         self.protocol_combo.setCurrentIndex(index if chosen else -1)
         self.protocol_combo.blockSignals(False)
+        self.agenda_button.setEnabled(self.protocol_combo.count() > 1)
         self._refresh_candidates()
 
     def _dates(self):
@@ -320,6 +341,7 @@ class FeeGenerationDialog(QDialog):
             self.progress.setText("У дома нет кода ФИАС. Загрузите сведения о доме.")
             return
         self._loading_context = True
+        self.agenda_button.setEnabled(False)
         for widget in (self.start_edit, self.end_edit, self.protocol_combo, self.load_button):
             widget.setEnabled(False)
         self.stop_button.show()
@@ -401,6 +423,8 @@ class FeeAmendmentDialog(QDialog):
         for protocol in available_protocols(self.repository, self.store, self.organization_id, [self.house_id]):
             self.protocol_combo.addItem(_protocol_label(protocol), protocol)
         row.addWidget(self.protocol_combo, 1)
+        self.agenda_button = _agenda_button(self)
+        row.addWidget(self.agenda_button)
         layout.addLayout(row)
         note = QLabel("Если в записи вместо протокола был скан или другое основание, выберите протокол из ГИС здесь "
                       "или после сохранения в карточке записи. При отправке он заменит прежнее основание. "

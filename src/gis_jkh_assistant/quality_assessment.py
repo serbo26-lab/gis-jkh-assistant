@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import math
 from decimal import Decimal, InvalidOperation
 from typing import Iterable, Mapping
 
@@ -19,6 +20,21 @@ def helper_supports_quality_assessment(version: str | None) -> bool:
     return parts >= MIN_QUALITY_HELPER_VERSION
 
 
+def quality_cost(value: str | None) -> Decimal | None:
+    """Accept an empty field or a non-negative amount readable by the helper."""
+    if value is None or not str(value).strip():
+        return None
+    text = "".join(str(value).split()).replace(",", ".")
+    try:
+        amount = Decimal(text)
+        if ("_" not in text and text.isascii() and amount.is_finite()
+                and math.isfinite(float(amount)) and amount >= 0):
+            return amount
+    except (InvalidOperation, OverflowError):
+        pass
+    raise ValueError("Плата за месяц должна быть числом не меньше нуля. Например, 125,50.")
+
+
 def quality_reduction(
     cost: str | None,
     days_count: int | str | None,
@@ -31,8 +47,9 @@ def quality_reduction(
     if not str(cost).strip() or not str(days_count).strip():
         return None
     try:
-        normalized = str(cost).replace("\u00a0", "").replace(" ", "").replace(",", ".")
-        cost_value = Decimal(normalized)
+        cost_value = quality_cost(cost)
+        if cost_value is None:
+            return None
         days = Decimal(str(int(days_count)))
         month_days = Decimal(str(int(days_per_month)))
     except (InvalidOperation, ValueError, TypeError):

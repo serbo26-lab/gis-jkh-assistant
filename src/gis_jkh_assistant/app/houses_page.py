@@ -9,7 +9,7 @@ from datetime import date, datetime
 from collections import defaultdict
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -249,6 +249,7 @@ class HousesPage(QWidget):
         left.setObjectName("Card")
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(12, 12, 12, 12)
+        self._search_organization_id = None
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("Поиск по адресу")
         self.search_edit.textChanged.connect(self.refresh_houses)
@@ -502,10 +503,6 @@ class HousesPage(QWidget):
                 self.management_agreement_date_edit,
             )
         )
-        self.management_agreement_number_edit.textEdited.connect(
-            lambda _text: self._mark_management_manual()
-        )
-
         self.comment_edit.textChanged.connect(self._queue_comment)
         self.residential_spin.valueChanged.connect(
             lambda value: self._queue_change("residential_premises_count", value)
@@ -563,6 +560,10 @@ class HousesPage(QWidget):
 
     def refresh_houses(self) -> None:
         organization_id = self.organization_combo.currentData()
+        if organization_id != self._search_organization_id:
+            self._search_organization_id = organization_id
+            with QSignalBlocker(self.search_edit):
+                self.search_edit.clear()
         selected_id = self._current_house_id
         self.house_list.blockSignals(True)
         self.house_list.clear()
@@ -670,19 +671,20 @@ class HousesPage(QWidget):
             self.residential_area_edit.setText(house.residential_area or "")
             self.non_residential_area_edit.setText(house.non_residential_area or "")
             self.management_start_edit.setText(
-                house.management_start_date or ""
+                self._management_date_text(house.management_start_date)
             )
             self.management_end_edit.setText(
-                house.management_end_date or ""
+                self._management_date_text(house.management_end_date)
             )
             self.management_agreement_number_edit.setText(
                 house.management_agreement_number or ""
             )
             self.management_agreement_date_edit.setText(
-                house.management_agreement_date or ""
+                self._management_date_text(house.management_agreement_date)
             )
             source_labels = {
                 "gis_public": "ГИС ЖКХ",
+                "gis": "ГИС ЖКХ",
                 "manual": "Вручную",
             }
             self.management_source_label.setText(
@@ -883,6 +885,11 @@ class HousesPage(QWidget):
         self._queue_change(field, widget.text().strip() or None)
 
     @staticmethod
+    def _management_date_text(value):
+        parsed = Repository.parse_house_management_date(value)
+        return parsed.strftime("%d.%m.%Y") if parsed else value or ""
+
+    @staticmethod
     def _validated_management_date(text: str) -> str | None:
         value = str(text or "").strip()
         if not value:
@@ -893,11 +900,6 @@ class HousesPage(QWidget):
             raise ValueError("Используйте дату в формате ДД.ММ.ГГГГ.") from exc
         return parsed.strftime("%d.%m.%Y")
 
-    def _mark_management_manual(self) -> None:
-        if self._loading_card:
-            return
-        self._queue_change("management_data_source", "manual")
-
     def _queue_management_date(self, field: str, widget: QLineEdit) -> None:
         if self._loading_card:
             return
@@ -906,10 +908,10 @@ class HousesPage(QWidget):
         except ValueError as exc:
             QMessageBox.warning(self, "Проверьте дату", error_text(exc, context=context_text(self)))
             house = self.repository.get_house(self._current_house_id) if self._current_house_id else None
-            widget.setText(str(getattr(house, field, "") or "") if house else "")
+            previous = self._pending_fields.get(field, getattr(house, field, None))
+            widget.setText(self._management_date_text(previous))
             return
         self._queue_change(field, value)
-        self._queue_change("management_data_source", "manual")
 
     @staticmethod
     def _house_sync_identity_values(house) -> set[str]:
@@ -1821,7 +1823,22 @@ class HousesPage(QWidget):
         house_id = self._pending_house_id
         fields = dict(self._pending_fields)
         try:
-            self.repository.update_house(house_id, **fields)
+            management = {"management_start_date", "management_end_date",
+                          "management_agreement_date", "management_agreement_number"}
+            if management.intersection(fields):
+                house = self.repository.get_house(house_id)
+                if house is None:
+                    raise ValueError("Дом не найден.")
+                for key in management.intersection(fields):
+                    saved = getattr(house, key)
+                    if key.endswith("_date"):
+                        saved = self._management_date_text(saved)
+                    if (saved or None) == fields[key]:
+                        del fields[key]
+                if management.intersection(fields):
+                    fields["management_data_source"] = "manual"
+            if fields:
+                self.repository.update_house(house_id, **fields)
             self._pending_house_id = None
             self._pending_fields.clear()
             self.retry_save_button.hide()
@@ -1843,6 +1860,8 @@ class HousesPage(QWidget):
         self.save_status.setText("Сохранено локально" if text == "Сохранено" else text)
 
     def _add_house(self) -> None:
+        if not self.flush_pending_changes():
+            return
         organization_id = self.organization_combo.currentData()
         if not organization_id:
             QMessageBox.information(
@@ -1868,6 +1887,10 @@ class HousesPage(QWidget):
             )
             return
         self._current_house_id = house.id
+        search = self.search_edit.text().strip()
+        if search and not any(item.id == house.id for item in self.repository.list_houses(organization_id, search)):
+            with QSignalBlocker(self.search_edit):
+                self.search_edit.clear()
         self.refresh_houses()
 
     def _delete_house(self) -> None:

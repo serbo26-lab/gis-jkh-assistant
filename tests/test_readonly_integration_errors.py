@@ -147,6 +147,36 @@ def test_page_read_timeout_uses_read_recovery_and_keeps_existing_content(
     assert desktop.repository.list_work_list_items(desktop.work_list.id) == before
 
 
+@pytest.mark.parametrize("mode,expected", [
+    ("cancel", "Загрузка перечней отменена"),
+    ("empty", "Нет перечней для загрузки"),
+    ("accept", "Обновлено статусов: 1"),
+])
+def test_house_list_preview_finishes_status(desktop, monkeypatch, mode, expected):
+    module = importlib.import_module("gis_jkh_assistant.app.work_lists_page")
+    page = desktop.window.work_lists_page
+    monkeypatch.setattr(module, "GisIntegrationWorker", workflows.ControlledWorker)
+    preview = SimpleNamespace(received=1, new_rows=[], linked_rows=[] if mode == "empty" else [1],
+                              conflicts=[], unmatched=[])
+    monkeypatch.setattr(module, "prepare_gis_work_list_sync", lambda *a, **k: preview)
+    applied = []
+
+    def apply_preview(*_args):
+        applied.append(True)
+        return SimpleNamespace(imported=0, updated=1, errors=[])
+
+    monkeypatch.setattr(module, "apply_gis_work_list_sync", apply_preview)
+    choice = QMessageBox.StandardButton.Yes if mode == "accept" else QMessageBox.StandardButton.No
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: choice)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a: None)
+    page._load_house_work_lists_from_gis()
+    worker = page._integration_worker
+    worker.succeeded.emit({"items": []})
+    worker.finish()
+    assert expected in page.operation_status.label.text()
+    assert bool(applied) == (mode == "accept")
+
+
 @pytest.mark.parametrize("command,read", [("sync_work_list", True), ("save_editable_work_list", False)])
 def test_shared_work_list_dispatcher_classifies_the_actual_command(desktop, monkeypatch, command, read):
     module = importlib.import_module("gis_jkh_assistant.app.work_lists_page")

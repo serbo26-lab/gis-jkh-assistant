@@ -6,7 +6,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from gis_jkh_assistant.fee_bulk import record_signature, transfer_reason
 from gis_jkh_assistant.gis_integration import IntegrationError
-from gis_jkh_assistant.management_fees import document_from_remote, fingerprint
+from gis_jkh_assistant.management_fees import document_from_remote, fee_import_warning, fingerprint
 
 from .gis_integration_worker import GisIntegrationWorker, connect_result
 
@@ -156,11 +156,9 @@ class FeeQueue(QObject):
                     page.store.apply_remote(job.record_id, result["record"], result["contract"])
                     job.detail = ("Изменений нет: проверенные данные уже размещены в ГИС." if unchanged_published else
                                   "Проект сохранён в ГИС." if job.action == "save" else "ГИС подтвердила размещение.")
-                job.state = "review" if job.action == "load" and result.get("contractErrors") else "done"
-                if job.state == "review":
-                    job.detail += " Не прочитаны договоры: " + "; ".join(
-                        f"№ {item.get('number', 'без номера')}: {item.get('message', 'ошибка')}"
-                        for item in result["contractErrors"])
+                warning = fee_import_warning(result) if job.action == "load" else ""
+                job.state = "review" if warning else "done"
+                job.detail += warning
             except (ValueError, sqlite3.Error, KeyError, TypeError) as exc:
                 job.state = "error" if job.action == "load" else "uncertain"
                 job.detail = str(exc)

@@ -8,7 +8,7 @@ READ_ONLY_GIS_COMMANDS = frozenset({
     "get_current_organization", "list_managed_houses", "get_house_management_info",
     "list_house_management_info", "list_work_lists", "sync_work_list", "load_work_plan",
     "load_work_fixation", "load_quality_assessment", "load_management_fees",
-    "load_fee_protocols", "list_organization_work_options", "list_unplanned_work_options",
+    "load_fee_protocols", "load_fee_protocol_agenda", "list_organization_work_options", "list_unplanned_work_options",
     "resolve_planned_work_units", "get_organization_act_signatory", "ping",
 })
 

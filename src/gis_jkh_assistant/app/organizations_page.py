@@ -111,10 +111,15 @@ class OrganizationsPage(QWidget):
                    for worker in (self._organization_sync_worker, chief))
 
     def _update_edit_actions(self):
-        changed = self._saved_values is not None and self.form.values() != self._saved_values
-        self.save_button.setEnabled(changed)
+        values = self.form.values()
+        changed = self._saved_values is not None and values != self._saved_values
+        complete = bool(values["name"] and values["ogrn"])
+        self.save_button.setEnabled(changed and complete)
         self.cancel_button.setEnabled(changed)
-        self.save_button.setToolTip("Сохранить изменения в программе." if changed else "В реквизитах нет изменений.")
+        self.save_button.setToolTip(
+            "Укажите наименование и ОГРН УО." if not complete else
+            "Сохранить изменения в программе." if changed else "В реквизитах нет изменений."
+        )
 
     def refresh_availability(self):
         busy = bool(self._bulk_operation_name is not None or self._bulk_worker_running()

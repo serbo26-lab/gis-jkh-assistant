@@ -187,6 +187,9 @@ class HouseDialog(QDialog):
         )
         save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
         cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        self.save_button = save_button
+        self.address_edit.textChanged.connect(self._update_save)
+        self._update_save()
         save_button.setText("Добавить дом" if house is None else "Сохранить")
         save_button.setObjectName("PrimaryButton")
         cancel_button.setText("Отмена")
@@ -197,6 +200,11 @@ class HouseDialog(QDialog):
         layout.addWidget(self.form_scroll, 1)
         layout.addWidget(buttons)
         self.resize(620, 630)
+
+    def _update_save(self):
+        ready = bool(self.address_edit.text().strip())
+        self.save_button.setEnabled(ready)
+        self.save_button.setToolTip("" if ready else "Укажите адрес дома.")
 
     def values(self) -> dict[str, object]:
         return {
