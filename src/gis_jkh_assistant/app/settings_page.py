@@ -66,12 +66,16 @@ def _performance_help(browsers: tuple[str, ...]) -> str:
         instructions.append("Edge — Настройки → Система и производительность → Производительность.")
     if "Google Chrome" in browsers or "Chromium" in browsers:
         instructions.append("Chrome и Chromium — Настройки → Производительность (если раздел доступен).")
-    if not instructions:
-        return ""
-    return "\n".join([
-        "Если проверки прерываются в фоне, добавьте адрес кабинета в список всегда активных сайтов.",
-        *instructions, "Адреса кабинетов — https://my.dom.gosuslugi.ru и https://lk.dom.gosuslugi.ru.",
-    ])
+    if instructions:
+        instructions.insert(0, "Если проверки прерываются в фоне, добавьте адрес кабинета в список всегда активных сайтов.")
+        instructions.append("Адреса кабинетов — https://my.dom.gosuslugi.ru и https://lk.dom.gosuslugi.ru.")
+    if "Яндекс Браузер" in browsers:
+        instructions.append(
+            "Яндекс Браузер — Настройки → Системные → Производительность. "
+            "Если проверки прерываются в фоне, проверьте параметры спящего режима и выгрузки вкладок. "
+            "Эти настройки действуют на все сайты."
+        )
+    return "\n".join(instructions)
 
 
 class SettingsPage(QWidget):

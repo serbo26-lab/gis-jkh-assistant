@@ -77,6 +77,7 @@ def test_session_failure_preserves_browser_connection_and_requires_checking_the_
     ("Microsoft Edge", "frozen", "Вкладка приостановлена", "Система и производительность"),
     ("Google Chrome", "discarded", "Вкладка выгружена", "Chrome и Chromium"),
     ("Chromium", "frozen", "Вкладка приостановлена", "Chrome и Chromium"),
+    ("Яндекс Браузер", "discarded", "Вкладка выгружена", "Системные → Производительность"),
 ])
 def test_suspended_tab_has_browser_guidance_and_last_check(desktop, monkeypatch, browser, state, brief, help_text):
     from datetime import datetime
@@ -92,8 +93,12 @@ def test_suspended_tab_has_browser_guidance_and_last_check(desktop, monkeypatch,
     assert datetime.fromisoformat(instant).astimezone().strftime("%d.%m.%Y %H:%M:%S") in details
     assert "3 ч 29 мин" in details
     assert help_text in settings.recovery_steps.text()
-    assert "my.dom.gosuslugi.ru" in settings.recovery_steps.text()
-    assert "lk.dom.gosuslugi.ru" in settings.recovery_steps.text()
+    if browser == "Яндекс Браузер":
+        assert "спящего режима и выгрузки" in settings.recovery_steps.text()
+        assert "всегда активных сайтов" not in settings.recovery_steps.text()
+    else:
+        assert "my.dom.gosuslugi.ru" in settings.recovery_steps.text()
+        assert "lk.dom.gosuslugi.ru" in settings.recovery_steps.text()
     _status(desktop, monkeypatch, browser_names=(browser,), last_keep_alive_success_at="bad date")
     assert window.integration_status.text() == "ГИС ЖКХ подключен"
     assert "3 ч 29 мин" not in settings.connection_status.text()

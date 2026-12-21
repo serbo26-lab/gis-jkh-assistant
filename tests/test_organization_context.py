@@ -162,6 +162,7 @@ def test_hello_browser_identification_works_without_changing_helper_payload():
             ("Mozilla/5.0 Chromium/141.0 Chrome/141.0 Safari/537.36", "Chromium"),
             ("Mozilla/5.0 Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0", "Microsoft Edge"),
             ("Mozilla/5.0 Chrome/141.0.0.0 YaBrowser/25.10.0.0 Safari/537.36", "Яндекс Браузер"),
+            ("Mozilla/5.0 Chrome/154.0.0.0 YaBrowser/26.11.0.0 Safari/537.36", "Яндекс Браузер"),
             ("unknown", "Браузер не определён"),
         ):
             with urlopen(Request(url, data=payload, headers={
