@@ -104,6 +104,14 @@ class AddQualityActDialog(QDialog):
         self.file_edit = QLineEdit()
         self.file_edit.setReadOnly(True)
         choose = QPushButton("Выбрать файл…")
+        choose.setToolTip("Прикрепить готовый акт размером до 50 МБ.")
+        self.file_edit.setToolTip("Нажмите «Выбрать файл», чтобы прикрепить акт.")
+        self.file_edit.textChanged.connect(self.file_edit.setToolTip)
+        self.type_combo.setToolTip("Выберите вид акта. Для перерасчёта нужен акт нарушения качества.")
+        self.number_edit.setToolTip("Укажите номер прикрепляемого акта.")
+        self.reg_date.setToolTip("Дата составления акта.")
+        self.period_from.setToolTip("Начало отчётного периода в открытом месяце.")
+        self.period_to.setToolTip("Последний день отчётного периода в открытом месяце.")
         file_row.addWidget(self.file_edit, 1)
         file_row.addWidget(choose)
         form.addRow("Файл акта *", file_row)
@@ -250,8 +258,9 @@ class QualityActsDialog(QDialog):
         self.delete_button = style_danger_button(QPushButton("Отвязать акт от работы"))
         bind_icons(self, add_button="plus", delete_button="trash")
         self.add_button.setEnabled(self.editable)
-        self.delete_button.setEnabled(False)
-        self.list.currentItemChanged.connect(lambda *_: self.delete_button.setEnabled(self.editable and self.list.currentItem() is not None))
+        self.add_button.setToolTip("Прикрепить готовый акт к этой работе." if self.editable else "Доступен только просмотр актов.")
+        self.list.currentItemChanged.connect(self._selection_changed)
+        self._selection_changed()
         actions.addWidget(self.add_button)
         actions.addWidget(self.delete_button)
         actions.addStretch(1)
@@ -275,6 +284,13 @@ class QualityActsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         self._reload()
 
+    def _selection_changed(self, *_):
+        self.delete_button.setEnabled(self.editable and self.list.currentItem() is not None)
+        self.delete_button.setToolTip(
+            "Доступен только просмотр актов." if not self.editable else
+            "Убрать связь акта с этой работой." if self.list.currentItem() else "Сначала выберите акт в списке."
+        )
+
     def _reload(self) -> None:
         self.list.clear()
         for act in self.store.list_acts(self.item_id):
@@ -290,6 +306,7 @@ class QualityActsDialog(QDialog):
             if act.remote_content_guid or act.remote_act_guid:
                 text += " • сохранён в ГИС"
             item = QListWidgetItem(text)
+            item.setToolTip(text)
             item.setData(Qt.ItemDataRole.UserRole, act.id)
             self.list.addItem(item)
 

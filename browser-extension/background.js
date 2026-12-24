@@ -10,7 +10,7 @@ const KEEP_ALIVE_TAB_TIMEOUT_MS = 25 * 1000;
 const KEEP_ALIVE_CONCURRENCY = 3;
 const ORGANIZATION_PROBE_TIMEOUT_MS = 20 * 1000;
 const KEEP_ALIVE_ALARM = "gis-jkh-session-keepalive";
-const HELPER_CODE_VERSION = "0.1.41";
+const HELPER_CODE_VERSION = "0.1.42";
 // Only the wizard replaces this marker. Raw and legacy copies stay manual.
 const HELPER_INSTALLATION = "";
 let reloadAttempted = false;
@@ -25,6 +25,67 @@ let lastKeepAliveAttemptMs = 0;
 let lastKeepAliveSuccessMs = null;
 let keepAliveError = null;
 let keepAliveInFlight = null;
+let lastProbeMs = null;
+let lastProbeGapSeconds = null;
+let previouslySuspended = false;
+
+// Only remember IDs we changed and times, never URLs, page data or credentials.
+// The service worker may be restarted while the browser is still open.
+const protectedTabs = new Set();
+const protectionReady = (async () => {
+  try {
+    const saved = await chrome.storage?.session?.get(["protectedTabs", "lastProbeMs", "lastSuccessMs"]);
+    for (const id of saved?.protectedTabs || []) protectedTabs.add(id);
+    if (Number.isSafeInteger(saved?.lastProbeMs)) lastProbeMs = saved.lastProbeMs;
+    if (Number.isSafeInteger(saved?.lastSuccessMs)) lastKeepAliveSuccessMs = saved.lastSuccessMs;
+  } catch (_) { /* Older Chromium builds may lack session storage. */ }
+})();
+
+function rememberTimes() {
+  chrome.storage?.session?.set({ lastProbeMs, lastSuccessMs: lastKeepAliveSuccessMs })
+    .catch(() => {});
+}
+
+async function syncTabProtection(tabs) {
+  if (!chrome.tabs.update) return;
+  await protectionReady;
+  const wanted = new Set(tabs.map(tab => tab.id));
+  let changed = false;
+  for (const id of protectedTabs) {
+    if (wanted.has(id)) continue;
+    try {
+      await chrome.tabs.update(id, { autoDiscardable: true });
+    } catch (_) { /* Tab already closed. */ }
+    protectedTabs.delete(id);
+    changed = true;
+  }
+  for (const tab of tabs) {
+    if (tab.autoDiscardable !== true || tab.discarded || tab.frozen) continue;
+    try {
+      const updated = await chrome.tabs.update(tab.id, { autoDiscardable: false });
+      if (updated?.autoDiscardable === false && !protectedTabs.has(tab.id)) {
+        protectedTabs.add(tab.id);
+        changed = true;
+      }
+    } catch (_) { /* Best effort only. Never block GIS access on support for this flag. */ }
+  }
+  if (changed) {
+    try {
+      await chrome.storage?.session?.set({ protectedTabs: [...protectedTabs] });
+    } catch (_) { /* Keep ownership in memory for this worker. */ }
+  }
+}
+
+function suspendedState(tabs) {
+  if (!tabs.length || tabs.some(tab => !tab.frozen && !tab.discarded)) return null;
+  return tabs.every(tab => tab.discarded) ? "discarded" : "frozen";
+}
+
+function suspendedReason(tab) {
+  if (tab.discarded) return "Вкладка ГИС ЖКХ выгружена браузером. Откройте её для проверки сессии.";
+  if (tab.frozen) return "Браузер приостановил вкладку ГИС ЖКХ. Откройте её для проверки сессии.";
+  return "";
+}
 
 async function localFetch(path, options = {}) {
   const headers = Object.assign({}, HELPER_HEADER, {
@@ -43,6 +104,8 @@ function organizationMatches(expected, actual) {
 }
 
 async function readOrganizationInTab(tab) {
+  const reason = suspendedReason(tab);
+  if (reason) throw new Error(reason);
   if (organizationProbeRequests.has(tab.id)) {
     throw new Error("Вкладка ГИС ЖКХ ещё не ответила при проверке УО. Откройте её и проверьте состояние страницы.");
   }
@@ -70,6 +133,10 @@ async function readOrganizationInTab(tab) {
 
 async function findGisTab(command = null) {
   const tabs = await chrome.tabs.query({ url: GIS_MATCH });
+  return selectGisTab(tabs, command);
+}
+
+async function selectGisTab(tabs, command) {
   if (!tabs.length) return null;
 
   let focusedWindowId = null;
@@ -133,6 +200,7 @@ async function reloadPreparedVersion(version) {
     const receipt = await response.json();
     if (receipt.id !== HELPER_INSTALLATION || receipt.version !== version || keepAliveInFlight) return false;
     reloadAttempted = true;
+    await syncTabProtection([]);
     chrome.runtime.reload();
     return true;
   } catch (_) {
@@ -141,9 +209,24 @@ async function reloadPreparedVersion(version) {
 }
 
 async function hello(poll = false) {
+  let connected = false;
+  let tabs;
   try {
-    const tab = await findGisTab();
+    tabs = await chrome.tabs.query({ url: GIS_MATCH });
+    const tab = await selectGisTab(tabs, null);
+    await protectionReady;
     gisTabAvailable = Boolean(tab?.id);
+    const suspended = suspendedState(tabs);
+    if (previouslySuspended && !suspended && gisTabAvailable) {
+      lastKeepAliveAttemptMs = 0;
+      keepAliveError = "Вкладка снова доступна. Ожидается проверка сессии.";
+    }
+    previouslySuspended = Boolean(suspended);
+    if (!gisTabAvailable && (lastProbeMs || lastKeepAliveSuccessMs || keepAliveError)) {
+      lastProbeMs = lastProbeGapSeconds = lastKeepAliveSuccessMs = keepAliveError = null;
+      lastKeepAliveAttemptMs = 0;
+      rememberTimes();
+    }
     const response = await localFetch("/hello", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -158,17 +241,22 @@ async function hello(poll = false) {
         lastKeepAliveSuccessAt: lastKeepAliveSuccessMs
           ? new Date(lastKeepAliveSuccessMs).toISOString()
           : null,
-        sessionKeepAliveError: keepAliveError
+        sessionKeepAliveError: suspended || keepAliveError,
+        sessionTabState: suspended,
+        lastProbeGapSeconds
       })
     });
     if (poll && HELPER_INSTALLATION && response.ok && !reloadAttempted) {
       const reply = await response.json();
       if (await reloadPreparedVersion(reply?.reloadVersion)) return false;
     }
-    return response.ok;
+    connected = response.ok;
+    return connected;
   } catch (_) {
     // Desktop application may be closed. This is expected.
     return false;
+  } finally {
+    if (poll && tabs && !reloadAttempted) await syncTabProtection(connected ? tabs : []);
   }
 }
 
@@ -215,15 +303,24 @@ async function maybeKeepSessionAlive() {
       lastKeepAliveAttemptMs = Date.now();
       const errors = [];
       let succeeded = false;
+      let probeStarted = false;
       async function renewTab(tab) {
-        if (tab.discarded || keepAliveTabRequests.has(tab.id)) {
-          errors.push(tab.discarded
-            ? "Вкладка ГИС ЖКХ выгружена браузером. Откройте её для проверки сессии."
-            : "Ожидается ответ предыдущей проверки сессии во вкладке ГИС ЖКХ.");
+        const reason = suspendedReason(tab);
+        if (reason || keepAliveTabRequests.has(tab.id)) {
+          errors.push(reason || "Ожидается ответ предыдущей проверки сессии во вкладке ГИС ЖКХ.");
           return;
         }
         let deadline;
         try {
+          if (!probeStarted) {
+            const now = Date.now();
+            if (lastProbeMs && now - lastProbeMs >= 2 * KEEP_ALIVE_INTERVAL_MS) {
+              lastProbeGapSeconds = Math.floor((now - lastProbeMs) / 1000);
+            }
+            lastProbeMs = now;
+            rememberTimes();
+            probeStarted = true;
+          }
           const request = executeInGisTab({ type: "keep_alive", payload: {} }, tab)
             .finally(() => {
               if (keepAliveTabRequests.get(tab.id) === request) keepAliveTabRequests.delete(tab.id);
@@ -243,6 +340,7 @@ async function maybeKeepSessionAlive() {
           ]);
           succeeded = true;
           lastKeepAliveSuccessMs = Date.now();
+          rememberTimes();
           keepAliveError = null;
         } catch (error) {
           errors.push(String(error?.message || error));
@@ -290,6 +388,8 @@ async function executeInGisTab(command, selectedTab = null) {
     if (!tab?.id) {
       throw new Error("Не найдена открытая вкладка личного кабинета ГИС ЖКХ.");
     }
+    const reason = suspendedReason(tab);
+    if (reason) throw new Error(reason);
     let progressProbeRunning = false;
     let lastProgressJson = "";
     progressProbe = command?.id

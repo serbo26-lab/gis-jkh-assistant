@@ -155,6 +155,7 @@ class HelperSetupDialog(QDialog):
         footer = QHBoxLayout()
         self._footer = footer
         self.back = QPushButton("Назад")
+        self.back.setToolTip("Вернуться к предыдущему шагу установки.")
         self.back.clicked.connect(lambda: self._show_step(self._step - 1))
         footer.addWidget(self.back)
         footer.addStretch(1)
@@ -165,6 +166,7 @@ class HelperSetupDialog(QDialog):
         footer.addWidget(self.next)
         self.close_button = QPushButton("Закрыть")
         self.close_button.setAutoDefault(False)
+        self.close_button.setToolTip("Закрыть мастер. Подготовленные файлы сохранятся.")
         self.close_button.clicked.connect(self.reject)
         footer.addWidget(self.close_button)
         outer.addLayout(footer)
@@ -234,6 +236,7 @@ class HelperSetupDialog(QDialog):
         found = [index for index, browser in enumerate(self.browsers) if browser.executable]
         self.browser_combo.setCurrentIndex(found[0] if len(found) == 1 else -1)
         self.browser_combo.setPlaceholderText("Выберите браузер")
+        self.browser_combo.setToolTip("Выберите браузер, в котором открываете личный кабинет ГИС ЖКХ.")
         self.browser_combo.currentIndexChanged.connect(self._browser_changed)
         body.addWidget(browser_label)
         body.addWidget(self.browser_combo)
@@ -272,6 +275,7 @@ class HelperSetupDialog(QDialog):
         self.open_browser = QPushButton("Открыть страницу расширений")
         self.open_browser.clicked.connect(self._open_browser)
         self.copy_url = QPushButton("Копировать адрес расширений")
+        self.copy_url.setToolTip("Скопировать адрес страницы расширений для вставки в адресную строку браузера.")
         from .icons import set_button_icon
         set_button_icon(self.copy_url, "copy")
         self.copy_url.clicked.connect(lambda: self._copy(
@@ -298,8 +302,10 @@ class HelperSetupDialog(QDialog):
         self.path_edit.setToolTip("Выбирайте эту папку целиком: manifest.json находится внутри неё.")
         body.addWidget(self.path_edit)
         self.open_folder = QPushButton("Показать папку помощника")
+        self.open_folder.setToolTip("Показать в Проводнике папку, которую нужно выбрать в браузере.")
         self.open_folder.clicked.connect(self._open_folder)
         self.copy_path = QPushButton("Копировать путь")
+        self.copy_path.setToolTip("Скопировать путь к папке помощника для окна выбора папки.")
         set_button_icon(self.copy_path, "copy")
         self.copy_path.clicked.connect(self._copy_path)
         self._actions(body, self.open_folder, self.copy_path)
@@ -360,6 +366,11 @@ class HelperSetupDialog(QDialog):
         if not hasattr(self, "open_browser"):
             return
         self.choose_browser.setEnabled(browser is not None)
+        self.choose_browser.setToolTip("Указать исполняемый файл выбранного браузера." if browser else "Сначала выберите браузер.")
+        self.open_browser.setToolTip(
+            "Открыть управление расширениями и скопировать адрес страницы." if browser and browser.executable else
+            "Укажите файл браузера или скопируйте адрес расширений и откройте его вручную."
+        )
         self.browser_path.setText(
             str(browser.executable) if browser and browser.executable else
             (f"Файл {browser.executable_name} не найден." if browser else "Выберите браузер для инструкции.")
@@ -391,6 +402,14 @@ class HelperSetupDialog(QDialog):
         )
         if hasattr(self, "next") and self._step == 0:
             self.next.setEnabled(browser is not None)
+            self._next_tip()
+
+    def _next_tip(self):
+        self.next.setToolTip((
+            "Подготовить папку с файлами помощника для установки." if self._browser() else "Сначала выберите браузер.",
+            "Проверить связь с программой, версию помощника и наличие вкладки ГИС.",
+            "Повторить проверку подключения. Вход в личный кабинет проверьте в браузере.",
+        )[self._step])
 
     def _choose_browser(self):
         browser = self._browser()
@@ -479,6 +498,7 @@ class HelperSetupDialog(QDialog):
         self.back.setVisible(self._step > 0)
         self.next.setText(("Подготовить файлы", "Проверить подключение", "Проверить ещё раз")[self._step])
         self.next.setEnabled(self._step != 0 or self._browser() is not None)
+        self._next_tip()
         self._fit_footer()
         self.scroll.verticalScrollBar().setValue(0)
         self._refresh_connection()

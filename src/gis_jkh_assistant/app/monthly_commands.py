@@ -121,6 +121,12 @@ def sync_range(page, active, *, locked):
                 combo.setCurrentIndex(combo.count() - 1)
             combo.blockSignals(False)
         combo.setEnabled(not locked and len(active) > 1)
+        combo.setToolTip(
+            "Выберите размещённый перечень и год." if not active else "Дождитесь завершения операции." if locked else
+            "В этом году доступен только один месяц." if len(active) == 1 else
+            "Первый месяц массовой операции. Открытая таблица не изменится." if combo is page.period_from else
+            "Последний месяц массовой операции включительно. Открытая таблица не изменится."
+        )
     page._range_key = key
 
 

@@ -115,6 +115,9 @@ class WorkTemplatesDialog(QDialog):
         self.empty_guidance.setVisible(empty)
         self.save_current_button.setVisible(empty)
         selected = bool(self._selected_template_id())
+        self.import_button.setToolTip("Создать шаблон из состава работ в файле Excel.")
+        self.rename_button.setToolTip("Изменить название шаблона." if selected else "Сначала выберите шаблон.")
+        self.delete_button.setToolTip("Удалить выбранный шаблон." if selected else "Сначала выберите шаблон.")
         self.rename_button.setEnabled(selected)
         self.delete_button.setEnabled(selected)
         self.list_widget.setToolTip("Шаблонов пока нет. Импортируйте состав из Excel или сохраните состав перечня как шаблон."
@@ -137,6 +140,7 @@ class WorkTemplatesDialog(QDialog):
                 text += f" • версия файла {template.file_version}"
             item = QListWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, template.id)
+            item.setToolTip(text)
             self.list_widget.addItem(item)
             if template.id == select_id:
                 self.list_widget.setCurrentItem(item)

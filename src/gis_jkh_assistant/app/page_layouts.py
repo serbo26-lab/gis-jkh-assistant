@@ -332,6 +332,24 @@ def _command_row(title, *buttons):
     return group
 
 
+def refresh_dates_button(page):
+    cell = page.table.currentItem()
+    editable = bool(page.table.isEnabled() and page._current_plan_id and cell and
+                    cell.column() >= 3 and cell.flags() & Qt.ItemFlag.ItemIsEditable)
+    page.dates_button.setEnabled(editable)
+    if not page._current_plan_id:
+        tip = "Выберите размещённый перечень и год."
+    elif not page.table.isEnabled():
+        tip = "Дождитесь завершения операции."
+    elif editable:
+        tip = "Выбрать даты выполнения в этом месяце. Нажмите Alt+D или дважды щёлкните ячейку."
+    elif cell and cell.column() >= 3:
+        tip = cell.toolTip()
+    else:
+        tip = "Выберите ячейку месяца в строке работы."
+    page.dates_button.setToolTip(tip)
+
+
 def build_planning(page, table_class):
     root = page_root(page, "Планирование", "Размещённый перечень → план на год → ГИС ЖКХ")
     root.addWidget(context_for(page))
@@ -364,7 +382,6 @@ def build_planning(page, table_class):
     page.plan_actions.hide()
     page.dates_button = QPushButton("Даты выбранной ячейки…")
     set_button_icon(page.dates_button, "calendar")
-    page.dates_button.setToolTip("Открыть конкретные даты выбранного месяца: Alt+D или двойной щелчок")
     card.body.addWidget(_command_row("Импорт из ГИС ЖКХ", page.load_gis_button))
     card.body.addWidget(_command_row("Заполнение плана", page.distribute_button, page.dates_button))
     hint = QLabel("Количество сохраняется сразу. Alt+D или двойной щелчок — даты; Del — очистить выделенные ячейки.")
@@ -385,8 +402,7 @@ def build_planning(page, table_class):
     page.table.cellDoubleClicked.connect(page._open_dates)
     page.table.delete_requested.connect(page._clear_selected_cells)
     def dates_available():
-        cell = page.table.currentItem()
-        page.dates_button.setEnabled(bool(page.table.isEnabled() and page._current_plan_id and cell and cell.column() >= 3 and cell.flags() & Qt.ItemFlag.ItemIsEditable))
+        refresh_dates_button(page)
     def open_dates():
         dates_available()
         if page.dates_button.isEnabled():
@@ -397,6 +413,7 @@ def build_planning(page, table_class):
     page.dates_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
     page.dates_shortcut.activated.connect(open_dates)
     page.table.cell_actions = QMenu(page.table)
+    page.table.cell_actions.setToolTipsVisible(True)
     dates_action = page.table.cell_actions.addAction("Даты выбранной ячейки… (Alt+D)")
     set_action_icon(dates_action, "calendar")
     dates_action.triggered.connect(open_dates)
@@ -406,7 +423,10 @@ def build_planning(page, table_class):
     def show_cell_menu(position=None):
         dates_available()
         dates_action.setEnabled(page.dates_button.isEnabled())
+        dates_action.setToolTip(page.dates_button.toolTip())
         clear_action.setEnabled(bool(page.table.isEnabled() and any(item.column() >= 3 and item.text() and item.flags() & Qt.ItemFlag.ItemIsEditable for item in page.table.selectedItems())))
+        clear_action.setToolTip("Очистить количества и даты в выделенных ячейках." if clear_action.isEnabled()
+                                else "Выделите заполненные ячейки месяцев.")
         point = position if position is not None else page.table.visualItemRect(page.table.currentItem()).center()
         page.table.cell_actions.popup(page.table.viewport().mapToGlobal(point))
     page.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -506,6 +526,7 @@ def build_monthly(page, kind: str):
     page.month_status.setWordWrap(True)
     page.month_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
     page.continue_queue_button = QPushButton("Продолжить очередь")
+    page.continue_queue_button.setToolTip("Продолжить обработку оставшихся месяцев очереди.")
     page.continue_queue_button.hide()
     page.continue_queue_button.clicked.connect(page._continue_queue)
     page.operation_status = OperationStatus()

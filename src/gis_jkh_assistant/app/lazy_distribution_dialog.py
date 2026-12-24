@@ -216,6 +216,7 @@ class LazyDistributionDialog(QDialog):
         controls.addLayout(months_field, 1, 5)
 
         self.calculate_total_button = QPushButton("Рассчитать")
+        self.calculate_total_button.setToolTip("Рассчитать сумму по тарифу, площади и количеству месяцев.")
         controls.addWidget(self.calculate_total_button, 1, 6)
 
         initial_default_quantity = work_list.planned_months or str(self.period_month_count)
@@ -230,6 +231,7 @@ class LazyDistributionDialog(QDialog):
         controls.addWidget(self.default_quantity_edit, 2, 1)
 
         self.apply_quantity_to_all_button = QPushButton("Применить количество ко всем")
+        self.apply_quantity_to_all_button.setToolTip("Заполнить количество выполнений во всех строках таблицы.")
         controls.addWidget(self.apply_quantity_to_all_button, 2, 3, 1, 2)
 
         self.save_template_percentages_button = QPushButton("Сохранить % для шаблона")
@@ -270,17 +272,20 @@ class LazyDistributionDialog(QDialog):
 
         for row, item in enumerate(self.items):
             name = QTableWidgetItem(item.work_name)
+            name.setToolTip(item.work_name)
             name.setData(Qt.ItemDataRole.UserRole, item.id)
             name.setFlags(name.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.table.setItem(row, 0, name)
 
             percent = QTableWidgetItem(item.allocation_percent or "")
+            percent.setToolTip("Доля этой работы в общей сумме перечня, в процентах.")
             percent.setTextAlignment(
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             )
             self.table.setItem(row, 1, percent)
 
             amount = QTableWidgetItem("")
+            amount.setToolTip("Предварительная сумма для работы с учётом её доли.")
             amount.setFlags(amount.flags() & ~Qt.ItemFlag.ItemIsEditable)
             amount.setTextAlignment(
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -322,6 +327,7 @@ class LazyDistributionDialog(QDialog):
         buttons = QHBoxLayout()
         self.cancel_button = QPushButton("Отмена")
         self.apply_button = QPushButton("Рассчитать и заполнить перечень")
+        self.apply_button.setToolTip("Перенести рассчитанные значения в выбранный перечень.")
         self.apply_button.setObjectName("PrimaryButton")
         buttons.addStretch(1)
         buttons.addWidget(self.cancel_button)

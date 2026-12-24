@@ -104,6 +104,7 @@ def test_chief_import_requires_confirmation_and_keeps_dialog_alive(desktop, monk
     workflows._settle(desktop.app)
     dialog._load_chief()
     worker = dialog._worker
+    assert "Дождитесь" in dialog.load_button.toolTip()
     assert worker.command_type == "get_organization_act_signatory"
     assert worker.isRunning()
     dialog.reject()
@@ -120,6 +121,7 @@ def test_chief_import_requires_confirmation_and_keeps_dialog_alive(desktop, monk
     assert ActRequisitesStore(desktop.repository).list_people(organization_id=desktop.organization.id) == before
     worker.finish()
     assert dialog.load_button.isEnabled()
+    assert "ФИО" in dialog.load_button.toolTip()
     dialog.close()
     dialog.deleteLater()
 

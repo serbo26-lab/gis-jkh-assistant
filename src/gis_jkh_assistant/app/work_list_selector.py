@@ -87,7 +87,7 @@ class WorkListSelector(QTableWidget):
                     local = "Есть несохранённые изменения"
                 for column, text in enumerate((work_list.period_label, status, local)):
                     item = QTableWidgetItem(text)
-                    item.setToolTip(text)
+                    item.setToolTip(f"{work_list.period_label} · {status}\n{local}")
                     item.setData(Qt.ItemDataRole.UserRole, key)
                     self.setItem(row, column, item)
             if current >= 0:

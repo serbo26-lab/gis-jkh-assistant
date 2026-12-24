@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -65,6 +67,39 @@ IDENTITY_HEADERS = ["_house_object_guid", "_fias_house_guid", "_gis_unique_house
 AREA_HEADERS = ["Площадь жилых помещений, м²", "Площадь нежилых помещений, м²"]
 
 
+def _tariff_year_layout(histories: dict[str, list[HouseTariff]]) -> dict[int, tuple[int, bool]]:
+    """Shared number of pairs per year and whether the first is reserved for 1 January."""
+    counts: Counter[int] = Counter()
+    january = set()
+    for history in histories.values():
+        counts |= Counter(t.start_year for t in history)
+        january.update(t.start_year for t in history if (t.start_month, t.start_day) == (1, 1))
+    if not counts:
+        return {}
+
+    split = {year for year in january if counts[year] > 1}
+    layout = {}
+    for year in range(min(counts), max(counts) + 1):
+        layout[year] = (max(1, counts[year]), year in split)
+    # A house without a January entry may have several later changes.
+    for history in histories.values():
+        later = Counter(t.start_year for t in history
+                        if t.start_year in split and (t.start_month, t.start_day) != (1, 1))
+        for year, count in later.items():
+            layout[year] = (max(layout[year][0], 1 + count), True)
+    return layout
+
+
+def _tariff_date_headers(layout: dict[int, tuple[int, bool]]) -> list[str]:
+    headers = []
+    for year, (width, january) in layout.items():
+        headers.append(f"{year}: с 01.01" if january else f"{year}: действует с")
+        for index in range(1, width):
+            headers.append(f"{year}: изменение" if index == 1 else f"{year}: изменение {index}")
+    headers.extend(["Действует с"] * (MIN_TARIFF_PAIRS - len(headers)))
+    return headers
+
+
 def write_house_data_template(
     path: str | Path,
     *,
@@ -85,6 +120,8 @@ def write_house_data_template(
         "«Действует с» / «Тариф». Пустые пары можно пропускать.",
         "Адрес и все пары тарифов расположены подряд: можно вставлять сразу всю историю из другого файла. "
         "В шаблоне есть не менее 20 пар; более длинную историю вставляйте дальше вправо полными парами дат и тарифов.",
+        "Годы в заголовках общие для всех домов. Пустая пара означает, что в ней нет новой записи. "
+        "При импорте используется дата из ячейки, даже если год в заголовке другой.",
         "Перед вставкой проверьте адреса строк: порядок и число домов в файлах могут различаться.",
         "Дата «08.2025» означает начало с 01.08.2025.",
         "Дата «10.08.2025» сохраняется как точная дата 10.08.2025.",
@@ -110,15 +147,12 @@ def write_house_data_template(
         )
         for house in sorted_houses
     }
-    pair_count = max(
-        MIN_TARIFF_PAIRS,
-        max((len(items) for items in histories.values()), default=0),
-    )
-
+    layout = _tariff_year_layout(histories)
+    date_headers = _tariff_date_headers(layout)
     tariffs = workbook.create_sheet(TARIFF_SHEET)
     tariff_header = ["Адрес"]
-    for _ in range(pair_count):
-        tariff_header.extend(["Действует с", "Тариф, руб./м² в месяц"])
+    for header in date_headers:
+        tariff_header.extend([header, "Тариф, руб./м² в месяц"])
     tariffs.append(tariff_header)
     _style_header(tariffs)
 
@@ -126,13 +160,17 @@ def write_house_data_template(
         areas.append([house.address, house.charge_area or "", house.residential_area or "", house.non_residential_area or ""])
 
         tariff_row: list[object] = [house.address]
-        existing = histories[house.id]
-        for index in range(pair_count):
-            if index < len(existing):
-                tariff = existing[index]
+        by_year: dict[int, list[HouseTariff]] = {}
+        for tariff in histories[house.id]:
+            by_year.setdefault(tariff.start_year, []).append(tariff)
+        for year, (width, january) in layout.items():
+            entries = by_year.get(year, [])
+            if january and entries and (entries[0].start_month, entries[0].start_day) != (1, 1):
+                tariff_row.extend([None, None])
+                width -= 1
+            for tariff in entries:
                 tariff_row.extend([tariff.effective_from_label, tariff.amount])
-            else:
-                tariff_row.extend(["", ""])
+            tariff_row.extend([None, None] * (width - len(entries)))
         tariffs.append(tariff_row)
 
     periods = workbook.create_sheet(TARIFF_PERIOD_SHEET)
@@ -165,7 +203,7 @@ def write_house_data_template(
     for column in range(2, tariffs.max_column + 1):
         tariffs.column_dimensions[
             tariffs.cell(1, column).column_letter
-        ].width = 20 if column % 2 == 0 else 28
+        ].width = 25 if column % 2 == 0 else 28
 
     from .house_extra_data import write_extra_sheets
     write_extra_sheets(workbook, sorted_houses, repository)
@@ -362,6 +400,10 @@ def _tariff_column_pairs(sheet) -> list[tuple[int, int]]:  # noqa: ANN001
     _require_unique_headers(sheet, ["_house_id"])
     _require_unique_headers(sheet, IDENTITY_HEADERS)
     headers = [str(cell.value if cell.value is not None else "").strip() for cell in sheet[1]]
+    # The year is a visual guide. Pasted ranges can start in a different year.
+    for index, header in enumerate(headers):
+        if re.fullmatch(r"[0-9]{4}: (?:действует с|с 01\.01|изменение(?: [0-9]+)?)", header, re.IGNORECASE):
+            headers[index] = "Действует с"
     start_header, amount_header = "Действует с", "Тариф, руб./м² в месяц"
     first_pair = next((i for i, header in enumerate(headers) if header == start_header), None)
     metadata_headers = {"_house_id", "Адрес", *IDENTITY_HEADERS}

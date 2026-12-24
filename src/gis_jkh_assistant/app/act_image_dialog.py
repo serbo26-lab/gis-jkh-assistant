@@ -154,6 +154,8 @@ class ActImageDialog(QDialog):
                                      ("Повернуть на 90°", "sync", self._rotate),
                                      ("Весь лист", "search", self._whole)):
             button = QPushButton(text)
+            button.setToolTip({"download-cloud": "Открыть скан или готовое изображение.", "sync": "Повернуть изображение на четверть оборота.",
+                               "search": "Сбросить выделение и использовать весь лист."}[icon])
             set_button_icon(button, icon)
             button.clicked.connect(callback)
             actions.addWidget(button)
@@ -187,6 +189,7 @@ class ActImageDialog(QDialog):
             form.addRow(label, edit)
         right.addLayout(form)
         self.remove_background = QCheckBox("Убрать белый фон скана")
+        self.remove_background.setToolTip("Сделать белый фон прозрачным. Проверьте результат на образце.")
         self.remove_background.setChecked(self.settings["remove_background"])
         self.remove_background.toggled.connect(self._refresh_image)
         right.addWidget(self.remove_background)
@@ -253,11 +256,13 @@ class ActImageDialog(QDialog):
             self.preview.picture = _qimage(image)
             self.error_label.clear()
             self.save_button.setEnabled(True)
+            self.save_button.setToolTip("Сохранить изображение и его положение для новых актов.")
         except ValueError as exc:
             self.prepared_size = None
             self.preview.picture = QImage()
             self.error_label.setText(str(exc))
             self.save_button.setEnabled(False)
+            self.save_button.setToolTip(str(exc))
         self._placement_changed()
 
     def _placement_changed(self):

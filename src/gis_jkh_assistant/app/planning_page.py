@@ -151,6 +151,7 @@ class MonthDatesDialog(QDialog):
             | QDialogButtonBox.StandardButton.Cancel
         )
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Применить")
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setToolTip("Сохранить даты. Если дат больше, чем выполнений, количество увеличится.")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
 
         layout = QVBoxLayout(self)
@@ -180,6 +181,9 @@ class MonthDatesDialog(QDialog):
         self.remove_button.setEnabled(bool(self.dates_list.selectedItems()))
         self.clear_button.setEnabled(bool(self.dates_list.count()))
         self.add_button.setEnabled(self.calendar.selectedDate().toString(Qt.DateFormat.ISODate) not in self.dates())
+        self.add_button.setToolTip("Добавить выбранный день в список." if self.add_button.isEnabled() else "Эта дата уже есть в списке.")
+        self.remove_button.setToolTip("Убрать выбранную дату." if self.remove_button.isEnabled() else "Выберите дату в списке.")
+        self.clear_button.setToolTip("Убрать все даты этой ячейки." if self.dates_list.count() else "Дат пока нет.")
 
     def _add_selected_date(self, *_args) -> None:
         self._append_date(self.calendar.selectedDate())
@@ -193,6 +197,7 @@ class MonthDatesDialog(QDialog):
         from PySide6.QtWidgets import QListWidgetItem
 
         item = QListWidgetItem(item_text)
+        item.setToolTip(f"{item_text}\nВыберите дату, чтобы убрать её из списка.")
         item.setData(Qt.ItemDataRole.UserRole, iso)
         self.dates_list.addItem(item)
 
@@ -351,7 +356,9 @@ class PlanningPage(QWidget):
                 name.setData(_PLAN_ITEM_ID_ROLE, item.id)
                 name.setFlags(name.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 if item.work_code:
-                    name.setToolTip(f"Код работы: {item.work_code}")
+                    name.setToolTip(f"{item.work_name}\nКод работы: {item.work_code}")
+                else:
+                    name.setToolTip(item.work_name)
                 self.table.setItem(row, 0, name)
 
                 list_quantity = QTableWidgetItem(item.list_quantity or "")
@@ -359,6 +366,7 @@ class PlanningPage(QWidget):
                     list_quantity.flags() & ~Qt.ItemFlag.ItemIsEditable
                 )
                 list_quantity.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                list_quantity.setToolTip("Количество выполнений за весь период перечня, включая другие календарные годы.")
                 self.table.setItem(row, 1, list_quantity)
 
                 plan_quantity = QTableWidgetItem("0")
@@ -690,11 +698,11 @@ class PlanningPage(QWidget):
                     parsed.toString("dd.MM.yyyy") if parsed.isValid() else value
                 )
             cell.setBackground(QBrush(QColor(color("success_surface"))))
-            cell.setToolTip("Конкретные даты: " + ", ".join(pretty))
+            cell.setToolTip("Конкретные даты: " + ", ".join(pretty) + "\nИзменить даты — двойной щелчок или Alt+D.")
         else:
             cell.setBackground(QBrush())
             cell.setToolTip(
-                "Двойной щелчок — выбрать конкретные даты. "
+                "Введите количество выполнений. Двойной щелчок — выбрать конкретные даты. "
                 "Дата необязательна, достаточно количества."
             )
 

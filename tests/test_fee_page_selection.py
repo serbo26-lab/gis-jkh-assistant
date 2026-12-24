@@ -41,6 +41,8 @@ def test_checks_control_bulk_commands_independently_of_editor(desktop, monkeypat
     assert page.bulk_save_button.isEnabled()
     assert page.bulk_save_approve_button.isEnabled()
     assert not page.bulk_approve_button.isEnabled()
+    assert "Сначала сохраните" in page.bulk_approve_button.toolTip()
+    assert "без размещения" in page.bulk_save_button.toolTip()
     draft_row = next(row for row in range(page.table.rowCount())
                      if page.table.item(row, 0).data(Qt.ItemDataRole.UserRole) == draft)
     page.table.setCurrentCell(draft_row, 1)
@@ -50,6 +52,8 @@ def test_checks_control_bulk_commands_independently_of_editor(desktop, monkeypat
     _check(page, draft)
     assert not page.bulk_save_button.isEnabled()
     assert page.bulk_approve_button.isEnabled()
+    assert "Разместить сохранённые" in page.bulk_approve_button.toolTip()
+    assert "уже сохранён" in page.bulk_save_button.toolTip()
     assert page.bulk_save_approve_button.isEnabled()
     page.amount_edit.setText("20.00")
     assert not page.bulk_approve_button.isEnabled()  # The open editor has unsaved changes.
@@ -200,6 +204,7 @@ def test_annulled_row_delete_confirmation_explains_reload(desktop, monkeypatch):
     page.store.import_remote(desktop.house.id, fees.context(fees.remote(status="TERMINATED")))
     page._refresh_table()
     assert page.delete_button.isEnabled()
+    assert "Аннулированные" in page.approve_button.toolTip()
     confirmations = []
     monkeypatch.setattr(QMessageBox, "question", lambda *args: confirmations.append(args[2]) or QMessageBox.StandardButton.Yes)
     page.delete_button.click()

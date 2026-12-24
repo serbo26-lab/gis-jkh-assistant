@@ -173,6 +173,7 @@ def refresh_row_selection(page):
     selected = bool(page.items_table.selectionModel().hasSelection())
     page.remove_works_button.setEnabled(selected and page.clear_works_button.isEnabled())
     page.remove_works_button.setToolTip(
+        page.clear_works_button.toolTip() if not page.clear_works_button.isEnabled() else
         "Удалить выбранные работы из перечня." if selected else "Выделите одну или несколько строк в таблице."
     )
 
@@ -209,18 +210,47 @@ def refresh_work_lists(page) -> None:
     template_blocked = from_template and bool(connection) and not cached
     template_reason = "Для шаблона нужен справочник работ. Подключите помощник или выберите «Без шаблона»." if template_blocked else ""
     page.create_button.setEnabled(bool(house) and not busy and not template_blocked)
-    page.create_button.setToolTip(template_reason)
+    wait = "Сначала повторите локальное сохранение." if pending else "Дождитесь завершения операции." if busy else ""
+    prerequisite = wait or ("" if house else "Сначала выберите дом.")
+    page.house_combo.setToolTip(wait or page.house_combo.currentText() or "Добавьте дом в разделе «Дома».")
+    page.creation_toggle.setToolTip(prerequisite or (
+        "Скрыть параметры создания перечня." if page.creation_toggle.isChecked() else
+        "Выбрать год и шаблон для нового перечня."
+    ))
+    page.year_spin.setToolTip(prerequisite or "Год нового перечня или копии выбранного перечня.")
+    page.template_combo.setToolTip(prerequisite or (
+        "Выберите состав для нового перечня." if page.template_combo.count() > 1 else
+        "Шаблонов пока нет. Можно создать пустой перечень."
+    ))
+    page.create_button.setToolTip(prerequisite or template_reason or (
+        "Создать перечень по выбранному шаблону." if from_template else "Создать пустой перечень на указанный год."
+    ))
+    page.templates_button.setToolTip(wait or ("Просмотреть и изменить шаблоны выбранной УО."
+                                            if page.organization_combo.currentData() else "Сначала выберите УО."))
+    page.delete_button.setToolTip(wait or "Удалить перечень и связанные данные из программы. Размещение в ГИС сохранится.")
+    page.load_export_template_button.setToolTip(remote_reason or "Получить из ГИС шаблон Excel для выгрузки перечня дома.")
+    page.load_export_template_file_button.setToolTip(wait or "Выбрать ранее скачанный официальный шаблон Excel.")
+    page.export_button.setToolTip(wait or ("Заполнить файл Excel данными выбранного перечня."
+                                          if work_list else "Сначала выберите перечень."))
+    page.upload_to_gis_button.setToolTip(wait or connection or (
+        "Отправить файл перечня в ГИС." if page.upload_to_gis_button.isEnabled() else
+        "Для отправки файла выберите перечень, который ещё не загружен в ГИС."
+    ))
+    page.approve_gis_button.setToolTip(wait or connection or (
+        "Разместить сохранённый в ГИС проект перечня." if status == "DRAFT" else
+        "Перечень уже размещён." if status == "APPROVED" else "Сначала сохраните перечень как проект в ГИС."
+    ))
     page.create_from_current_button.setEnabled(bool(work_list) and not busy and not from_template)
-    page.create_from_current_button.setToolTip(
+    page.create_from_current_button.setToolTip(prerequisite or (
         "Выберите «Без шаблона», чтобы копировать выделенный перечень без шаблона." if from_template else
         "Скопировать состав выбранного перечня на указанный выше год." if work_list else
         "Сначала выберите исходный перечень."
-    )
+    ))
     page.delete_button.setEnabled(bool(work_list) and not busy)
     page.export_button.setEnabled(bool(work_list) and not busy)
     has_rows = bool(work_list and page.items_table.rowCount())
     page.save_as_template_button.setEnabled(has_rows and not busy)
-    page.save_as_template_button.setToolTip("Сохранить состав как шаблон." if has_rows else "Сначала добавьте работы в перечень.")
+    page.save_as_template_button.setToolTip(wait or ("Сохранить состав как шаблон." if has_rows else "Сначала добавьте работы в перечень."))
     for widget in (
         page.start_month,
         page.start_year,
@@ -233,6 +263,15 @@ def refresh_work_lists(page) -> None:
         widget.setEnabled(editable and not busy)
     for button in (page.clear_works_button, page.lazy_fill_button):
         button.setEnabled(editable and not busy and has_rows)
+    edit_reason = wait or ("Сначала выберите перечень." if not work_list else
+                           "Размещённый перечень доступен только для просмотра." if status == "APPROVED" else
+                           "Проверьте статус перечня в ГИС." if not editable else "")
+    empty_reason = edit_reason or ("" if has_rows else "Сначала добавьте работы в перечень.")
+    page.clear_works_button.setToolTip(empty_reason or "Удалить все строки состава, сохранив сам перечень.")
+    page.lazy_fill_button.setToolTip(empty_reason or "Распределить сумму между работами перечня по процентам.")
+    for field in (page.start_month, page.start_year, page.end_month, page.end_year):
+        field.setToolTip(edit_reason or ("Начало периода перечня." if field in (page.start_month, page.start_year)
+                                         else "Последний месяц периода перечня включительно."))
     refresh_row_selection(page)
     if pending and editable:
         # Retained input can still be corrected; replacing its owner is blocked.
@@ -241,13 +280,16 @@ def refresh_work_lists(page) -> None:
     for widget in (page.add_works_button, page.replace_from_template_button):
         widget.setEnabled(editable and not busy and (cached or not connection))
         widget.setToolTip(
-            "Используется сохранённый справочник УО." if cached else connection or "Работы проверяются по актуальному справочнику УО в ГИС ЖКХ."
+            edit_reason or ("" if cached else connection) or (
+                "Выбрать работы из справочника и добавить к составу." if widget is page.add_works_button else
+                "Заменить текущий состав работами из выбранного шаблона."
+            ) + (" Используется сохранённый справочник УО." if cached else "")
         )
     page.cancel_gis_button.setVisible(status == "APPROVED")
     page.cancel_gis_button.setEnabled(page.cancel_gis_button.isEnabled() and not busy)
     page.cancel_gis_button.setToolTip(
-        remote_reason or "Отменить размещение выбранного перечня в ГИС ЖКХ. "
-        "Перед отменой потребуется подтверждение."
+        remote_reason or "После подтверждения отмены ГИС и программа удалят связанные план, фиксацию "
+        "и оценку качества. Состав перечня сохранится."
     )
     page.project_save_button.setEnabled(has_rows and editable and not remote_reason)
     page.project_save_button.setToolTip(remote_reason or (
@@ -257,7 +299,10 @@ def refresh_work_lists(page) -> None:
     ))
     page.directory_button.setEnabled(bool(page.organization_combo.currentData()) and not busy and not connection)
     stamp = page.repository.get_setting(f"ui.directory.updated.{page.organization_combo.currentData()}")
-    page.directory_button.setToolTip(f"Обновлён: {stamp}" if stamp else "Получить справочник работ выбранной УО")
+    page.directory_button.setToolTip(wait or connection or (
+        "Получить справочник работ выбранной УО." + (f" Последнее обновление — {stamp}." if stamp else "")
+        if page.organization_combo.currentData() else "Выберите УО."
+    ))
     if hasattr(page, "list_selector"):
         page.list_selector.queue_sync()
     page.project_actions.setEnabled(bool(work_list) and not busy)
@@ -409,6 +454,14 @@ def refresh_houses(page) -> None:
     has_linked = any(item.house_object_guid for item in houses)
     unavailable = ("Дождитесь завершения операции." if busy else
                    "Сначала выберите организацию в разделе «УО»." if not organization_id else connection)
+    local_reason = "Дождитесь завершения операции." if busy else ("" if organization_id else "Выберите УО.")
+    page.add_house_button.setToolTip(local_reason or "Создать карточку дома выбранной УО без загрузки из ГИС.")
+    page.import_button.setToolTip(local_reason or "Добавить дома из файла XLSX, выгруженного из ГИС ЖКХ.")
+    page.import_house_data_button.setToolTip(local_reason or "Проверить и применить изменения из шаблона «Данные домов».")
+    page.delete_house_button.setToolTip(local_reason or (
+        "Удалить из программы дом, его перечни, планы, фиксацию и оценки. Данные в ГИС сохранятся."
+        if house else "Выберите дом в списке."
+    ))
     for button, action, prerequisite in (
         (page.sync_houses_button, page.sync_houses_action, ""),
         (page.sync_all_management_button, page.sync_management_action, "" if houses else "Сначала добавьте дома."),
@@ -417,7 +470,12 @@ def refresh_houses(page) -> None:
     ):
         reason = unavailable or prerequisite
         button.setEnabled(not reason)
-        button.setToolTip(reason or "Для всех домов выбранной управляющей организации.")
+        button.setToolTip(reason or (
+            "Загрузить дома выбранной УО и их идентификаторы из ГИС." if button is page.sync_houses_button else
+            "Получить сроки управления и договоры всех домов УО." if button is page.sync_all_management_button else
+            "Загрузить перечни работ и услуг по всем связанным с ГИС домам УО."
+        ))
+        action.setToolTip(button.toolTip())
         action.setEnabled(not reason)
     page.sync_management_button.setEnabled(bool(house and house.house_object_guid) and ready)
     page.sync_management_button.setToolTip(unavailable or (
@@ -447,7 +505,7 @@ def refresh_houses(page) -> None:
             + ("Рекомендуемый порядок: планирование → фиксация → оценка; каждый импорт доступен отдельно." if kind != "plan" else "")
         ))
     page.export_house_data_button.setEnabled(bool(houses) and not busy)
-    page.export_house_data_button.setToolTip("Выгрузить данные домов выбранной УО." if houses else "Сначала добавьте дома.")
+    page.export_house_data_button.setToolTip(local_reason or ("Сохранить данные домов и тарифы выбранной УО в Excel." if houses else "Сначала добавьте дома."))
     page.import_house_data_button.setEnabled(bool(organization_id) and not busy)
     page.delete_house_button.setEnabled(bool(house) and not busy)
     if not organization_id:

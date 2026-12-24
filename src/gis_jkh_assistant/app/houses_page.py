@@ -252,6 +252,7 @@ class HousesPage(QWidget):
         self._search_organization_id = None
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("Поиск по адресу")
+        self.search_edit.setToolTip("Введите часть адреса. Очистите поиск, чтобы увидеть все дома выбранной УО.")
         self.search_edit.textChanged.connect(self.refresh_houses)
         left_layout.addWidget(self.search_edit)
 
@@ -302,6 +303,8 @@ class HousesPage(QWidget):
 
         self.address_edit = QLineEdit()
         self.card_org_combo = SafeComboBox()
+        self.address_edit.setToolTip("Полный адрес выбранного дома. Изменения сохраняются в программе.")
+        self.card_org_combo.setToolTip("Изменить принадлежность этого дома к УО. Общий выбор организации — в разделе «УО».")
         self.source_label = QLabel("—")
         form_main = QFormLayout()
         form_main.addRow("Адрес", self.address_edit)
@@ -339,6 +342,7 @@ class HousesPage(QWidget):
 
         self.management_start_edit = QLineEdit()
         self.management_start_edit.setPlaceholderText("ДД.ММ.ГГГГ")
+        self.management_start_edit.setToolTip("Первый день управления домом, в формате ДД.ММ.ГГГГ.")
         self.management_end_edit = QLineEdit()
         self.management_end_edit.setPlaceholderText("ДД.ММ.ГГГГ или пусто")
         self.management_end_edit.setToolTip(
@@ -348,6 +352,8 @@ class HousesPage(QWidget):
         self.management_agreement_number_edit = QLineEdit()
         self.management_agreement_date_edit = QLineEdit()
         self.management_agreement_date_edit.setPlaceholderText("ДД.ММ.ГГГГ")
+        self.management_agreement_date_edit.setToolTip("Дата заключения договора. Начало управления указывается отдельно.")
+        self.management_agreement_number_edit.setToolTip("Номер договора управления для реквизитов акта.")
         self.management_source_label = QLabel("—")
         self.sync_management_button = QPushButton(
             "Обновить сведения об управлении из ГИС ЖКХ"
@@ -403,9 +409,17 @@ class HousesPage(QWidget):
         tariff_header = QHBoxLayout()
         tariff_header.addWidget(QLabel("Тарифы по периодам"))
         tariff_header.addStretch(1)
+        self.residential_spin.setToolTip("Количество жилых помещений в доме.")
+        self.non_residential_spin.setToolTip("Количество нежилых помещений в доме.")
+        self.residential_area_edit.setToolTip("Суммарная площадь жилых помещений в м².")
+        self.non_residential_area_edit.setToolTip("Суммарная площадь нежилых помещений в м².")
+        self.charge_area_edit.setToolTip("Площадь в м² для расчёта суммы по тарифу при распределении стоимости работ.")
         self.add_tariff_button = QPushButton("+ Добавить тариф")
+        self.add_tariff_button.setToolTip("Добавить локальный тариф. Новый период ограничит предыдущий днём накануне.")
         self.edit_tariff_button = QPushButton("Изменить")
         self.delete_tariff_button = QPushButton("Удалить")
+        self.edit_tariff_button.setToolTip("Сначала выберите дом и тариф.")
+        self.delete_tariff_button.setToolTip("Сначала выберите дом и локальный тариф.")
         self.delete_tariff_button.setObjectName("DangerButton")
         tariff_header.addWidget(self.add_tariff_button)
         tariff_header.addWidget(self.edit_tariff_button)
@@ -586,6 +600,7 @@ class HousesPage(QWidget):
                 f"{'Связан с ГИС' if house.house_object_guid else 'Локальный'} • "
                 f"Помещений: {house.total_premises_count}{pending_note}"
             )
+            item.setToolTip(item.text())
             item.setData(Qt.UserRole, house.id)
             self.house_list.addItem(item)
         self.house_count_label.setText(str(len(houses)))
@@ -645,6 +660,7 @@ class HousesPage(QWidget):
         if not house_id:
             self._clear_house_card()
             self.tariffs_table.setRowCount(0)
+            self._tariff_selection_changed()
             self._set_card_enabled(False)
             self._refresh_workflow()
             return
@@ -739,6 +755,14 @@ class HousesPage(QWidget):
             self.tariffs_table.setItem(row, 4, QTableWidgetItem(
                 "—" if tariff.gis_fee_guid else "Ежегодно" if tariff.auto_renew else "Нет"))
 
+            label = f"{tariff.effective_from_label} — {tariff.effective_to_label} · {tariff.amount} руб./м² в месяц"
+            for column in (0, 1, 2):
+                self.tariffs_table.item(row, column).setToolTip(f"{label}\n{source.toolTip()}")
+            self.tariffs_table.item(row, 4).setToolTip(
+                "Продление задаётся у локального тарифа." if tariff.gis_fee_guid else
+                "Следующий годовой период сохраняется с той же ценой." if tariff.auto_renew else
+                "Тариф закончится в указанную дату без автоматического продления."
+            )
             if select_id == tariff.id:
                 self.tariffs_table.selectRow(row)
 
@@ -757,7 +781,15 @@ class HousesPage(QWidget):
         self.edit_tariff_button.setText("Задать локальный…" if imported else "Изменить")
         self.edit_tariff_button.setEnabled(bool(tariff))
         self.delete_tariff_button.setEnabled(bool(tariff) and not imported)
-        self.delete_tariff_button.setToolTip("Сведения ГИС не удаляются здесь. Локальный тариф имеет приоритет." if imported else "")
+        self.edit_tariff_button.setToolTip(
+            "Создать локальный тариф на основе сведений ГИС. В ГИС ничего не изменится." if imported else
+            "Изменить цену, даты или продление локального тарифа." if tariff else "Сначала добавьте или выберите тариф."
+        )
+        self.delete_tariff_button.setToolTip(
+            "Загруженные сведения ГИС нельзя удалить из таблицы тарифов." if imported else
+            "Удалить локальный тариф. На свободных участках снова будут видны тарифы ГИС." if tariff else
+            "Выберите локальный тариф в таблице."
+        )
 
     def _selected_tariff_id(self) -> str | None:
         row = self.tariffs_table.currentRow()

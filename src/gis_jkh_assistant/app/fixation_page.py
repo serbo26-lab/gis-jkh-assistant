@@ -319,8 +319,6 @@ class FixationPage(QWidget):
                 )
                 for column, value in enumerate(values[:9]):
                     cell = QTableWidgetItem(value or "")
-                    if column in (0, 1, 2, 7):
-                        cell.setToolTip(str(value or ""))
                     if column == 0:
                         cell.setToolTip(item.work_name)
                         cell.setData(_ITEM_ID_ROLE, item.id)
@@ -344,6 +342,7 @@ class FixationPage(QWidget):
                     f"Фото ({len(photos)})" if photos else "Фото"
                 )
                 set_button_icon(photo_button, "camera", size=16)
+                photo_button.setToolTip(f"{item.work_name}\nОткрыть фотографии этой работы. Файлов — {len(photos)}.")
                 photo_button.clicked.connect(
                     lambda _checked=False, item_id=item.id: self._open_planned_photos(item_id)
                 )
@@ -351,7 +350,7 @@ class FixationPage(QWidget):
 
                 error = fact_validation_error(item)
                 status = QTableWidgetItem("Ошибка данных" if error else values[9] or "")
-                status.setToolTip(error or "")
+                status.setToolTip(error or ("Есть фактические показатели за открытый месяц." if item_has_fact(item) else "Фактические показатели ещё не заполнены."))
                 status.setFlags(status.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 if item_has_fact(item) and not error:
                     status.setBackground(QBrush(QColor(color("success_surface"))))
@@ -392,7 +391,10 @@ class FixationPage(QWidget):
                 cell.setFlags(flags | Qt.ItemFlag.ItemIsEditable if editable
                               else flags & ~Qt.ItemFlag.ItemIsEditable)
                 cell.setBackground(QBrush() if editable else QBrush(QColor(color("readonly"))))
-                cell.setToolTip("" if editable else (
+                cell.setToolTip((
+                    "", "Фактическая цена за единицу в рублях.", "Фактический объём за одно выполнение.",
+                    "Число выполнений за месяц. Введите целое число от нуля.", "Фактическая стоимость за месяц в рублях.",
+                )[column] if editable else (
                     "В перечне выбран вариант «Количество + Стоимость»: цена и объём не используются."
                     if mode == WorkRowMode.TOTAL else
                     "Стоимость рассчитывается автоматически: цена × объём × количество."
@@ -429,6 +431,10 @@ class FixationPage(QWidget):
                         cell.setData(_ITEM_ID_ROLE, item.id)
                     if column in (0, 1, 2):
                         cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    cell.setToolTip((
+                        item.work_name, item.work_type_name or "Вид работы не указан.", item.unit_name or "Единица измерения не указана.",
+                        "", "", "Число выполнений за месяц.", "", "",
+                    )[column])
                     self.unplanned_table.setItem(row, column, cell)
 
                 photos = self.repository.list_work_fixation_photos(
@@ -438,12 +444,14 @@ class FixationPage(QWidget):
                     f"Фото ({len(photos)})" if photos else "Фото"
                 )
                 set_button_icon(photo_button, "camera", size=16)
+                photo_button.setToolTip(f"{item.work_name}\nОткрыть фотографии этой работы. Файлов — {len(photos)}.")
                 photo_button.clicked.connect(
                     lambda _checked=False, item_id=item.id: self._open_unplanned_photos(item_id)
                 )
                 self.unplanned_table.setCellWidget(row, 8, photo_button)
 
                 remove_button = QPushButton("Удалить")
+                remove_button.setToolTip(f"Удалить внеплановую работу за открытый месяц.\n{item.work_name}")
                 style_danger_button(remove_button)
                 set_button_icon(remove_button, "trash", size=16)
                 remove_button.clicked.connect(
@@ -475,6 +483,9 @@ class FixationPage(QWidget):
 
         was_blocked = self.unplanned_table.blockSignals(True)
         try:
+            comment = self.unplanned_table.item(row, 7)
+            if comment is not None:
+                comment.setToolTip(comment.text().strip() or "Комментарий к выполненной работе.")
             for cell in (price_cell, amount_cell):
                 if total_mode:
                     cell.setFlags(cell.flags() & ~editable)
@@ -483,6 +494,10 @@ class FixationPage(QWidget):
                     cell.setFlags(cell.flags() | editable)
                     cell.setBackground(normal_background)
 
+                cell.setToolTip("Очистите стоимость, чтобы указать цену и объём." if total_mode else
+                                "Фактическая цена за единицу в рублях." if cell is price_cell else "Фактический объём за одно выполнение.")
+            cost_cell.setToolTip("Стоимость рассчитывается по цене, объёму и количеству." if detailed_mode else
+                                 "Введите общую стоимость, если цена и объём не указаны.")
             if detailed_mode:
                 cost_cell.setFlags(cost_cell.flags() & ~editable)
                 cost_cell.setBackground(readonly_background)

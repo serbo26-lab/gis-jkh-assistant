@@ -37,6 +37,10 @@ class OrganizationForm(QWidget):
         self.kpp_edit = QLineEdit((organization.kpp or "") if organization else "")
         self.comment_edit = QPlainTextEdit((organization.comment or "") if organization else "")
         self.comment_edit.setMaximumHeight(90)
+        self.name_edit.setToolTip("Укажите название УО, которое будет видно в программе и в актах.")
+        self.ogrn_edit.setToolTip("Регистрационный номер организации. Обязательное поле.")
+        self.kpp_edit.setToolTip("Код причины постановки на учёт, если он есть.")
+        self.comment_edit.setToolTip("Заметка к карточке организации.")
 
         form = QFormLayout(self)
         form.setContentsMargins(0, 0, 0, 0)
@@ -155,7 +159,16 @@ class HouseDialog(QDialog):
         form.addRow("Нежилых помещений", self.non_residential_spin)
 
         self.ids_toggle = QPushButton("Связь с ГИС и идентификаторы")
+        self.address_edit.setToolTip("Укажите полный адрес дома, включая номер и корпус.")
+        self.management_start_edit.setToolTip("Первый день управления домом.")
+        self.management_end_edit.setToolTip("Первый день, когда дом уже не в управлении. Оставьте пустым для действующего договора.")
+        self.management_agreement_date_edit.setToolTip("Дата заключения договора. Начало управления указывается отдельно.")
+        self.management_agreement_number_edit.setToolTip("Номер договора управления домом.")
+        self.charge_area_edit.setToolTip("Площадь для расчёта стоимости работ по тарифу в м².")
+        self.residential_spin.setToolTip("Количество жилых помещений в доме.")
+        self.non_residential_spin.setToolTip("Количество нежилых помещений в доме.")
         self.ids_toggle.setCheckable(True)
+        self.ids_toggle.setToolTip("Показать или скрыть идентификаторы дома в ГИС и ФИАС.")
         self.ids_toggle.setAccessibleDescription("Показать или скрыть технические реквизиты дома")
         self.ids_group = QWidget()
         ids_form = QFormLayout(self.ids_group)
@@ -204,7 +217,7 @@ class HouseDialog(QDialog):
     def _update_save(self):
         ready = bool(self.address_edit.text().strip())
         self.save_button.setEnabled(ready)
-        self.save_button.setToolTip("" if ready else "Укажите адрес дома.")
+        self.save_button.setToolTip("Добавить дом в выбранную УО." if ready else "Укажите адрес дома.")
 
     def values(self) -> dict[str, object]:
         return {
@@ -305,6 +318,10 @@ class HouseTariffDialog(QDialog):
             "Дата включительно. ММ.ГГГГ означает последний день месяца."
         )
         self.auto_renew_checkbox = QCheckBox("Пролонгировать на следующий год")
+        self.amount_edit.setToolTip("Месячная плата за 1 м² в рублях. Например, 25,04.")
+        self.auto_renew_checkbox.setToolTip(
+            "Создавать следующий годовой период по той же цене, пока не задан новый тариф."
+        )
         self.auto_renew_checkbox.setChecked(bool(tariff.auto_renew) if tariff else True)
 
         explanation = QLabel(

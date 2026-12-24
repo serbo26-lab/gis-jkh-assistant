@@ -70,6 +70,9 @@ class SelectActWorksDialog(QDialog):
         included = QPushButton("Все включённые в оценку")
         select_all = QPushButton("Выбрать все")
         clear = QPushButton("Снять все")
+        included.setToolTip("Отметить доступные работы, включённые в оценку месяца.")
+        select_all.setToolTip("Отметить все доступные работы в списке.")
+        clear.setToolTip("Снять отметки в этом окне. Состав оценки не изменится.")
         for button in (included, select_all, clear):
             set_button_icon(button, "check-all")
         actions.addWidget(included)
@@ -84,6 +87,7 @@ class SelectActWorksDialog(QDialog):
         }
         for item in items:
             row = QListWidgetItem(item.work_name)
+            row.setToolTip(f"{item.work_name}\nОтметьте работу, чтобы связать её с актом.")
             row.setData(Qt.ItemDataRole.UserRole, item.id)
             row.setFlags(row.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             row.setCheckState(
@@ -120,6 +124,7 @@ class SelectActWorksDialog(QDialog):
         count = len(self.selected_item_ids())
         self.selection_count.setText(f"Выбрано: {count} из {self.list.count()}")
         self.apply_button.setEnabled(count > 0)
+        self.apply_button.setToolTip("Связать акт с отмеченными работами." if count else "Отметьте хотя бы одну работу.")
 
     def _set_checks(self, item_ids: set[str]) -> None:
         for index in range(self.list.count()):
@@ -233,6 +238,7 @@ class GenerateAcceptanceActDialog(QDialog):
                 self._refresh_parties()
             for title, organization in (("Реквизиты УО…", True), ("Представитель и адрес дома…", False)):
                 button = QPushButton(title)
+                button.setToolTip("Проверить подписанта УО для акта." if organization else "Проверить сведения о представителе и адрес для акта.")
                 button.clicked.connect(lambda _=False, organization=organization: edit_party(organization))
                 requisites_actions.addWidget(button)
             requisites_actions.addStretch(1)
@@ -251,6 +257,9 @@ class GenerateAcceptanceActDialog(QDialog):
         included = QPushButton("Все включённые в оценку")
         select_all = QPushButton("Выбрать все")
         clear = QPushButton("Снять все")
+        included.setToolTip("Отметить доступные работы, включённые в оценку месяца.")
+        select_all.setToolTip("Отметить все доступные работы в списке.")
+        clear.setToolTip("Снять отметки в этом окне. Состав оценки не изменится.")
         for button in (included, select_all, clear):
             set_button_icon(button, "check-all")
         quick.addWidget(included)
@@ -273,11 +282,12 @@ class GenerateAcceptanceActDialog(QDialog):
                 else item.work_name
             )
             row = QListWidgetItem(label)
+            row.setToolTip(f"{label}\nОтметьте работу для включения в PDF.")
             row.setData(Qt.ItemDataRole.UserRole, item.id)
             if locked:
                 row.setFlags(row.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
                 row.setToolTip(
-                    'Работа пропущена: к ней уже прикреплён ваш акт или акт из ГИС.'
+                    f"{label}\nК работе уже прикреплён ваш акт или акт из ГИС."
                 )
                 row.setCheckState(Qt.CheckState.Unchecked)
             else:
@@ -301,6 +311,7 @@ class GenerateAcceptanceActDialog(QDialog):
         root.addWidget(buttons)
         if preview_callback is not None:
             preview = buttons.addButton("Предпросмотр PDF…", QDialogButtonBox.ButtonRole.ActionRole)
+            preview.setToolTip("Проверить вид PDF до создания акта и привязки к работам.")
             preview.clicked.connect(lambda: preview_callback(self.values()))
 
         included.clicked.connect(
@@ -450,6 +461,7 @@ class QualityMonthActsDialog(QDialog):
 
         actions = ActionFlowLayout()
         add = QPushButton("Добавить готовый акт")
+        add.setToolTip("Добавить файл акта за открытый месяц и выбрать работы для него.")
         generate = QPushButton("Сформировать PDF с проверкой данных")
         self.generate_button = generate
         self._preparing_units = False
@@ -499,7 +511,10 @@ class QualityMonthActsDialog(QDialog):
         for button in self.selection_buttons:
             button.setEnabled(act is not None)
         self.save_copy_button.setEnabled(bool(act and act.content))
-        self.save_copy_button.setToolTip(act.file_name if act else "Сначала выберите акт")
+        self.save_copy_button.setToolTip(
+            "Сначала выберите акт." if not act else f"Сохранить копию файла {act.file_name}" if act.content else
+            "В программе нет файла этого акта."
+        )
         self.empty_hint.setVisible(self.list.count() == 0)
         items = self._items()
         count = sum(item.included for item in items)
@@ -509,6 +524,17 @@ class QualityMonthActsDialog(QDialog):
             for item in items
         ))
         self.selection_buttons[1].setText(f"Применить к {count} включённым работам")
+        need_act = "" if act else "Сначала выберите акт."
+        self.selection_buttons[0].setToolTip(need_act or "Выбрать работы, к которым относится этот акт.")
+        self.selection_buttons[1].setToolTip(need_act or (
+            "Связать акт со всеми включёнными работами месяца." if count else "Сначала включите работы в оценку."
+        ))
+        self.selection_buttons[2].setToolTip(need_act or "Удалить акт из программы вместе с привязками к работам.")
+        self.generate_button.setToolTip(
+            "Дождитесь загрузки единиц измерения." if self._preparing_units else
+            "Проверить реквизиты и выбрать работы для нового PDF." if self.generate_button.isEnabled() else
+            "Включите в оценку работы без готового или загруженного из ГИС акта."
+        )
 
     def _items(self) -> list[QualityAssessmentItem]:
         return self.store.list_items(self.period_id)

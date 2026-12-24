@@ -159,8 +159,10 @@ def test_hello_browser_identification_works_without_changing_helper_payload():
         payload = json.dumps({"gisPageReady": True, "helperVersion": "0.1.31"}).encode()
         for agent, expected in (
             ("Mozilla/5.0 Chrome/141.0.0.0 Safari/537.36", "Google Chrome"),
+            ("Mozilla/5.0 Chromium/141.0 Chrome/141.0 Safari/537.36", "Chromium"),
             ("Mozilla/5.0 Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0", "Microsoft Edge"),
             ("Mozilla/5.0 Chrome/141.0.0.0 YaBrowser/25.10.0.0 Safari/537.36", "Яндекс Браузер"),
+            ("Mozilla/5.0 Chrome/154.0.0.0 YaBrowser/26.11.0.0 Safari/537.36", "Яндекс Браузер"),
             ("unknown", "Браузер не определён"),
         ):
             with urlopen(Request(url, data=payload, headers={
@@ -169,6 +171,39 @@ def test_hello_browser_identification_works_without_changing_helper_payload():
             }), timeout=2) as response:
                 assert json.load(response) == {"ok": True}
             assert gateway.status().browser_names == (expected,)
+    finally:
+        gateway.stop()
+
+
+def test_sleep_diagnostics_follow_the_available_browser():
+    state = _GatewayState()
+    ready = dict(gisPageReady=True, helperVersion="0.1.42")
+    state.update_hello(dict(ready, helperInstance="chrome", lastProbeGapSeconds=600), user_agent="Chrome/141")
+    state.update_hello(dict(ready, helperInstance="edge", sessionTabState="frozen"), user_agent="Edg/141")
+    status = state.status(True, None)
+    assert status.session_browser == "Google Chrome"
+    assert state.can_poll("chrome") and not state.can_poll("edge")
+    assert status.session_tab_state is None and status.last_probe_gap_seconds == 600
+    state.update_hello({"helperInstance": "chrome", "gisPageReady": False}, user_agent="Chrome/141")
+    status = state.status(True, None)
+    assert status.session_browser == "Microsoft Edge" and status.session_tab_state == "frozen"
+    assert status.last_probe_gap_seconds is None
+    state.update_hello(dict(ready, helperInstance="edge", sessionTabState="unknown", lastProbeGapSeconds="oops"))
+    assert state.status(True, None).session_tab_state is None
+    assert state.status(True, None).last_probe_gap_seconds is None
+
+
+def test_suspended_browser_never_queues_a_command_for_later_execution():
+    gateway = LocalIntegrationGateway(port=0)
+    gateway.start()
+    try:
+        gateway._state.update_hello({
+            "helperInstance": "paused", "gisPageReady": True, "sessionTabState": "discarded",
+            "helperVersion": "0.1.42",
+        })
+        with pytest.raises(IntegrationError, match="вкладку"):
+            gateway.execute("save_work_plan", timeout=0.1)
+        assert gateway._state.commands.empty()
     finally:
         gateway.stop()
 

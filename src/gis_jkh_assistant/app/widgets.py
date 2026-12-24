@@ -88,12 +88,14 @@ class SafeSpinBox(QSpinBox):
 
         self._plus_button = QToolButton(self)
         self._plus_button.setText("+")
+        self._plus_button.setToolTip("Увеличить значение на один шаг.")
         self._plus_button.setObjectName("SpinPlusButton")
         self._plus_button.setAutoRepeat(True)
         self._plus_button.clicked.connect(self.stepUp)
 
         self._minus_button = QToolButton(self)
         self._minus_button.setText("−")
+        self._minus_button.setToolTip("Уменьшить значение на один шаг.")
         self._minus_button.setObjectName("SpinMinusButton")
         self._minus_button.setAutoRepeat(True)
         self._minus_button.clicked.connect(self.stepDown)

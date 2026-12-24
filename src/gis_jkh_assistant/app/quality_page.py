@@ -219,6 +219,8 @@ class QualityAssessmentPage(QWidget):
                     Qt.CheckState.Checked if item.included else Qt.CheckState.Unchecked
                 )
                 include.setData(_ITEM_ID_ROLE, item.id)
+                include.setToolTip("Снять отметку. Акты и перерасчёт сохранятся." if item.included else
+                                   "Включить работу в оценку открытого месяца.")
                 self.table.setItem(row, 0, include)
 
                 name = QTableWidgetItem(item.work_name)
@@ -234,7 +236,8 @@ class QualityAssessmentPage(QWidget):
                 violation = any(act.act_type == "QUALITY_VIOLATION_ACT" for act in acts)
                 for field in (cost, days):
                     if item.included and (violation or has_recalculation([item])):
-                        field.setToolTip("Заполните только при нарушении качества.")
+                        field.setToolTip("Укажите месячную плату за работу в рублях для перерасчёта."
+                                         if field is cost else f"Введите число дней нарушения в месяце, не более {item.days_per_month}.")
                     else:
                         field.setFlags(field.flags() & ~Qt.ItemFlag.ItemIsEditable)
                         field.setBackground(QBrush(QColor(color("readonly"))))
@@ -247,6 +250,7 @@ class QualityAssessmentPage(QWidget):
 
                 month_days = QTableWidgetItem(str(item.days_per_month))
                 month_days.setFlags(month_days.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                month_days.setToolTip("Календарные дни открытого месяца. Определяются автоматически.")
                 self.table.setItem(row, 4, month_days)
 
                 reduction_text = ""
@@ -256,10 +260,12 @@ class QualityAssessmentPage(QWidget):
                     except ValueError:
                         reduction_text = item.cost_reduction
                 reduction = QTableWidgetItem(reduction_text)
+                reduction.setToolTip("Сумма перерасчёта рассчитывается по месячной плате и дням нарушения.")
                 reduction.setFlags(reduction.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(row, 5, reduction)
 
                 button = QPushButton(f"Акты: {len(acts)}")
+                button.setToolTip(f"{item.work_name}\nОткрыть акты этой работы. Прикреплено актов — {len(acts)}.")
                 set_button_icon(button, "act", size=16)
                 button.clicked.connect(
                     lambda _checked=False, item_id=item.id: self._open_acts(item_id)
